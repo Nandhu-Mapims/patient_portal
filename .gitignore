@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+*.csv
+.DS_Store
+
+# Saved patient data (real records): never commit
+portal details/
+
+# API specifications from other teams: their sample responses show real patient names, UHIDs and IP numbers
+docs/*.pdf
+# Internal map of the hospital database: not needed to run the portal
+his schema/

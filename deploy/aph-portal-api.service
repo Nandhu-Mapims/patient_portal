@@ -1,0 +1,26 @@
+# APH patient portal: web app and API (docs/vps-runbook.md).
+# Install: sudo cp deploy/aph-portal-api.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#          sudo systemctl enable --now aph-portal-api
+[Unit]
+Description=APH patient portal (API and web app)
+After=network-online.target mongod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aphportal
+WorkingDirectory=/opt/aph-portal/server
+# Settings and secrets live only in /opt/aph-portal/server/.env (owner aphportal, mode 600).
+ExecStart=/usr/bin/node --env-file=/opt/aph-portal/server/.env src/index.js
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=5
+# Hardening: no new privileges, read-only system, private /tmp.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/aph-portal
+
+[Install]
+WantedBy=multi-user.target

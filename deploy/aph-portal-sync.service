@@ -1,0 +1,30 @@
+# APH patient portal: sync worker, keeps the portal's copy of the HIS records current (docs/vps-runbook.md).
+# Start it BEFORE the first backfill: its first scan records where HIS is, so nothing added during the
+# backfill is missed.
+# Install: sudo cp deploy/aph-portal-sync.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#          sudo systemctl enable --now aph-portal-sync
+# Logs:    journalctl -u aph-portal-sync -f
+[Unit]
+Description=APH patient portal sync worker (copy of HIS records)
+After=network-online.target mongod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aphportal
+WorkingDirectory=/opt/aph-portal/server
+ExecStart=/usr/bin/node --env-file=/opt/aph-portal/server/.env src/sync/cli.js worker
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=30
+# Ctrl+C equivalent: the worker finishes its current step, then stops.
+KillSignal=SIGINT
+TimeoutStopSec=120
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/aph-portal
+
+[Install]
+WantedBy=multi-user.target

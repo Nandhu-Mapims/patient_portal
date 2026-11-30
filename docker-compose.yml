@@ -1,0 +1,13 @@
+# Local development: MongoDB for the portal's audit log.
+services:
+  mongo:
+    image: mongo:7
+    container_name: aph-portal-mongo
+    ports:
+      - "127.0.0.1:27021:27017"
+    volumes:
+      - aph_mongo_data:/data/db
+    restart: unless-stopped
+
+volumes:
+  aph_mongo_data:

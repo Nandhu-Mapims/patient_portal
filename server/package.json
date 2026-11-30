@@ -1,0 +1,23 @@
+{
+  "name": "aph-portal-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/index.js",
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "try": "node --env-file-if-exists=.env scripts/try-queries.js",
+    "sync": "node --env-file-if-exists=.env src/sync/cli.js",
+    "compare": "node --env-file-if-exists=.env src/sync/compare.js",
+    "test": "node --import ./test/setup.js --test test/*.test.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.15.0"
+  }
+}
