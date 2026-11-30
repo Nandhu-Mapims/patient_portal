@@ -138,7 +138,6 @@ export async function scanNewRows() {
   const state = (await SyncState.findById(WATERMARKS).lean())?.ids || {};
   const next = { ...state };
   const hits = [];
-  const counts = {};
   let initialised = 0;
   for (const [key, def] of Object.entries(NEW_ROWS)) {
     const [{ maxId }] = await hisQuery(`select isnull(max(${def.pk}), 0) as maxId from ${def.table}`, { label: `max ${key}` });
@@ -147,13 +146,20 @@ export async function scanNewRows() {
     if (Number(maxId) <= Number(last)) continue;
     const range = `t.${def.pk} > ${sqlInt(last)} and t.${def.pk} <= ${sqlInt(maxId)}`;
     const rows = await hisQuery(def.patients(range), { label: `new ${key}` });
-    counts[key] = rows.length;
     for (const r of rows) if (r.patId) hits.push({ patId: Number(r.patId), modules: def.modules, reason: key });
     next[key] = Number(maxId);
   }
   const real = await realPatients(hits.map((h) => h.patId));
   await SyncState.updateOne({ _id: WATERMARKS }, { $set: { ids: next, updatedAt: new Date() } }, { upsert: true });
-  return { hits: hits.filter((h) => real.has(h.patId)), counts, initialised };
+  const kept = hits.filter((h) => real.has(h.patId));
+  return { hits: kept, counts: countByReason(kept), initialised };
+}
+
+// Pure: new rows per table, after Zpatients and inactive registrations are dropped.
+export function countByReason(hits) {
+  const counts = {};
+  for (const h of hits) counts[h.reason] = (counts[h.reason] || 0) + 1;
+  return counts;
 }
 
 // --- 2. Open items --------------------------------------------------------------------------------

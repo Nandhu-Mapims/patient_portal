@@ -48,6 +48,12 @@ test('toEntries: one queue entry per patient, modules merged, all wins', () => {
   ]);
 });
 
+test('countByReason: counts what is left after Zpatients are dropped', async () => {
+  const { countByReason } = await import('../src/sync/changes.js');
+  assert.deepEqual(countByReason([{ reason: 'opVisits' }, { reason: 'opVisits' }, { reason: 'lab' }]), { opVisits: 2, lab: 1 });
+  assert.deepEqual(countByReason([]), {});
+});
+
 test('modulesFor: the module list of a queue entry, in module order', () => {
   const all = Object.keys(MODULES);
   assert.deepEqual(modulesFor({ modules: ['all'] }, all), all);

@@ -422,7 +422,8 @@ range (copy) with the same SQL and grouping code, in `server/src/his/queries/*`,
   - About 100 light re-copies (inpatients' stay details, single modules): about 3 s.
   - 30–50 full re-copies of patients with new activity: 10–20 s.
 - A typical scan finds about 10–25 OP visits, 2–10 lab orders, 10–20 bills and receipts, and a few
-  pharmacy issues, scheme entries and photos (census entries excluded).
+  pharmacy issues, scheme entries and photos (these log counts still included Zpatients; only the
+  queue left them out. Fixed 30 Nov 2026).
 - `npm run compare -- --recent N` (the worker's latest copies):
   - Two real gaps were found and fixed: tests added to existing orders, and summaries' corrected
     discharge dates.
