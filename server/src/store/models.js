@@ -52,6 +52,7 @@ export const STORE_MODELS = {
   stayDetails: recordModel('StoreStayDetails', 'stayDetails'),
   dischargeSummaries: recordModel('StoreDischargeSummary', 'dischargeSummaries'),
   photos: recordModel('StorePhoto', 'photos'),
+  insightRecords: recordModel('StoreInsightRecord', 'insightRecords'),
 };
 
 export const StorePatient = STORE_MODELS.patients;

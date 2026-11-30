@@ -57,6 +57,13 @@ const ANTENATAL_RE = /ANTENATAL/i;
 
 // raw = { today, profile, admission, labs, vitals, medicines, visits, surgeries, diagnoses: {ip, op},
 //         scans, packages }   (each list may be empty)
+// Pure: a stay without a discharge that began in the last OPEN_STAY_DAYS, or null (older ones were never closed).
+const OPEN_STAY_DAYS = 90;
+export function openStay(visits, today) {
+  return (visits || []).find((v) => v.type === 'IP' && !v.dischargeDate && dayOf(v.date) <= today
+    && daysBetween(v.date, today) <= OPEN_STAY_DAYS) || null;
+}
+
 export function buildFacts(raw) {
   const today = raw.today || todayIst();
   const since = addMonths(today, -LAB_MONTHS);

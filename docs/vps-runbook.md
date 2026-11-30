@@ -199,7 +199,8 @@ patients see "Records updated <time>".
 
 - **Weekly full refresh:** Sunday 22:00–06:00 IST by default. It re-copies everything and catches edits that
   add no new row (a cancelled bill, a corrected address). Its progress shows in `status` as "weekly refresh".
-- **Load on HIS:** at most 4 queries at a time. A daytime cycle is about 30 seconds of work every 10 minutes.
+- **Load on HIS:** at most 4 queries at a time **per process**. The worker and a backfill or `compare` together make 8,
+  so run those at night. A daytime cycle is about 30 seconds of work every 10 minutes.
 
 ## 10. If HIS is closed
 

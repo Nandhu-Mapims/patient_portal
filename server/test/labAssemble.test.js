@@ -29,10 +29,11 @@ test('assembleLabResult: a cancelled test releases nothing; cultures follow rele
 });
 
 test('trendPoints: released numeric values with their range, dated by approval', () => {
-  const pts = trendPoints(head, [task(10), task(20, { taskApproved: 0 })], [value(10, 1), value(20, 2), value(10, 3, { descriptive: 1, text: 'see note', paramId: 400 })]);
+  const pts = trendPoints(head, [task(10), task(20, { taskApproved: 0 })], [value(10, 1, { critLow: '7.0', critHigh: '0' }), value(20, 2), value(10, 3, { descriptive: 1, text: 'see note', paramId: 400 })]);
   assert.equal(pts.length, 1);
   assert.deepEqual(pts[0], {
     paramId: 302, name: 'Haemoglobin', resultId: 1, date: '2026-11-01T12:00:00', value: 11.5, display: '11.5',
     flag: 'Low', low: 12, high: 16, unit: 'g/dL', itemId: 7, testName: 'CBC',
+    range: '12 – 16', critLow: 7, critHigh: null,
   });
 });

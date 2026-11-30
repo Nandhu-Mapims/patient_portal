@@ -17,7 +17,9 @@ import { StorePatient } from '../store/models.js';
 import { isCovered } from '../store/coverage.js';
 import { storeList, storeDoc } from '../store/read.js';
 import { diffLists } from './diff.js';
-import { storeLabTrend, storeFindByUhid } from '../records/index.js';
+import { storeLabTrend, storeFindByUhid, storeLabValues, storeInsightRows } from '../records/index.js';
+import { recentLabValues, listVitals, listMedicineGenerics, listDiagnosisCodes, listBilledPackages, sinceDayOnly, diagnosesForStays } from '../insights/queries.js';
+import { addMonths, todayIst, LAB_MONTHS } from '../insights/snapshot.js';
 import { STORE_MODELS } from '../store/models.js';
 
 // Comparison tool (docs/data-store-plan.md, section 7): for sampled patients, compares what each page gets
@@ -95,6 +97,26 @@ const CHECKS = {
       (id, ipId) => getStayDetails(id, ipId), async (id, ipId) => (await storeDoc('stayDetails', `stay:${ipId}`, id))?.data ?? { ...EMPTY_STAY_DETAILS }),
   },
   dischargeSummaries: { module: 'discharge', ...list('dischargeSummaries', (d) => d.summaryId, listDischargeSummaries) },
+  insightLabs: {
+    module: 'lab',
+    run: one(async (id) => {
+      const tests = await listLabTests(id);
+      const since = addMonths(todayIst(), -LAB_MONTHS);
+      return [await recentLabValues(tests, since), await storeLabValues(id, tests, since)];
+    }),
+  },
+  insightRows: {
+    module: 'insights',
+    run: one(async (id) => {
+      const since = addMonths(todayIst(), -LAB_MONTHS);
+      const ipIds = (await listVisits(id)).filter((v) => v.type === 'IP').map((v) => v.id);
+      const [vitals, medicines, diagnoses, packages, c] = await Promise.all([
+        listVitals(id, since), listMedicineGenerics(id, since), listDiagnosisCodes(id, ipIds), listBilledPackages(id), storeInsightRows(id)]);
+      return [{ vitals, medicines, diagnoses, packages }, {
+        vitals: sinceDayOnly(c.vitals, since), medicines: sinceDayOnly(c.medicines, since),
+        diagnoses: diagnosesForStays(c.diagnoses, ipIds), packages: c.packages ?? [] }];
+    }),
+  },
   photo: {
     module: 'photos',
     run: one(async (id) => {

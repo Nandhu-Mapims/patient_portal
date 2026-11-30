@@ -73,6 +73,7 @@ async function resultValues(taskIds) {
               r.iProc_Low_Val as low, r.iProc_High_Val as high, bt.iLow_Val as tmplLow, bt.iHigh_Val as tmplHigh,
               isnull(nullif(ltrim(rtrim(r.cUOM)), ''), u.cUOM) as unit,
               bt.bDisplayRef_Range as showRangeText, bt.cDisplayRef_Range as rangeText,
+              bt.iCritical_Low_Val as critLow, bt.iCritical_High_Val as critHigh,
               r.cPath_Impression as impression, r.cTest_Remarks as remarks
        from dbo.Proc_Result r
        join dbo.Mast_Proc_Bio_template bt on bt.iProc_Template_id = r.iProc_Template_id and bt.bActive = 1
@@ -158,9 +159,17 @@ export function trendPoints(head, components, valueRows) {
       value: Number(String(raw.value).trim()), display: row.value, flag: row.flag,
       low: low || high ? low : null, high: low || high ? high : null, unit: row.unit,
       itemId: head.itemId ?? null, testName: head.testName || null,
+      // For AI Health Insights only (see storeLabValues): not part of the trend the page shows.
+      range: row.range, critLow: criticalLimit(raw.critLow), critHigh: criticalLimit(raw.critHigh),
     });
   }
   return points;
+}
+
+// The lab's own critical limits are text in the HIS; 0 or blank means none.
+export function criticalLimit(v) {
+  const n = Number(String(v ?? '').trim());
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 // Result sheets for many tests at once (sync worker). `tests` are lab list rows (labTestsByPatient), which

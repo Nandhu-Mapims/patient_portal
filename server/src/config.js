@@ -52,7 +52,7 @@ export const config = {
   dataSource: {
     default: env.DATA_SOURCE || 'live',
     ...Object.fromEntries(['patients', 'visits', 'lab', 'scans', 'medicines', 'pharmacyBills', 'bills', 'insurance',
-      'surgeries', 'physio', 'stays', 'discharge', 'photos']
+      'surgeries', 'physio', 'stays', 'discharge', 'photos', 'insights']
       .map((m) => [m, env[`DATA_SOURCE_${m.replace(/[A-Z]/g, '_$&').toUpperCase()}`] || ''])),
   },
   // AI Health Insights. The provider is a setting so it can be changed without code changes.

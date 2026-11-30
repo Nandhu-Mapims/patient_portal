@@ -1,6 +1,6 @@
 import { hisQuery } from '../his/client.js';
-import { sqlInt } from '../his/sql.js';
-import { toResultRow } from '../his/queries/labResults.js';
+import { sqlInt, patScope, byPatient, onePatient } from '../his/sql.js';
+import { toResultRow, criticalLimit } from '../his/queries/labResults.js';
 
 // HIS reads for AI Health Insights. All read-only and always for the signed-in patient. Only the facts
 // the analysis needs are selected: no doctor names, lab numbers, bill numbers or free-text notes.
@@ -17,9 +17,7 @@ const chunks = (ids) => {
 // `tests` is the patient's cached lab list (listLabTests): the patient filter was applied there.
 // Same release rule as the result sheet and the trend chart (labResults.js).
 export async function recentLabValues(tests, sinceDay, maxTests = 400) {
-  const inWindow = tests
-    .filter((t) => t.final && String(t.orderDate || '').slice(0, 10) >= sinceDay)
-    .slice(0, maxTests); // newest first
+  const inWindow = testsInWindow(tests, sinceDay, maxTests);
   if (!inWindow.length) return [];
   const byItem = new Map(inWindow.map((t) => [t.itemId, t]));
 
@@ -43,7 +41,7 @@ export async function recentLabValues(tests, sinceDay, maxTests = 400) {
   for (const part of chunks(released.map((t) => sqlInt(t.taskId)))) {
     rows.push(...await hisQuery(
       `Use KMCH_Lab;
-       select r.iTask_List_Dtl_id as taskId, bt.iProc_id as paramId,
+       select r.iTask_List_Dtl_id as taskId, r.iProc_Result_id as resultId, bt.iProc_id as paramId,
               bt.cProc_Descriptive as label, cmp.cProc_Name as componentName, bt.bDescriptive as descriptive,
               r.iResult_val as value, r.cResult_Descriptive as text, r.cNumericResult_Prefix as prefix,
               r.iProc_Low_Val as low, r.iProc_High_Val as high, bt.iLow_Val as tmplLow, bt.iHigh_Val as tmplHigh,
@@ -66,6 +64,7 @@ export async function recentLabValues(tests, sinceDay, maxTests = 400) {
     const task = taskById.get(raw.taskId);
     const test = byItem.get(task?.itemId);
     out.push({
+      resultId: raw.resultId,
       paramId: row.paramId,
       name: row.name,
       testName: test?.testName || null,
@@ -75,30 +74,40 @@ export async function recentLabValues(tests, sinceDay, maxTests = 400) {
       unit: row.unit,
       range: row.range,
       flag: row.flag,
-      critLow: limit(raw.critLow),
-      critHigh: limit(raw.critHigh),
+      critLow: criticalLimit(raw.critLow),
+      critHigh: criticalLimit(raw.critHigh),
     });
   }
-  return out;
+  return out.sort(newestResultFirst).map(({ resultId, ...v }) => v);
 }
 
-const limit = (v) => {
-  const n = Number(String(v ?? '').trim());
-  return Number.isFinite(n) && n > 0 ? n : null;
-};
+// A fixed order for lab values, the same from HIS and from the copy: the latest result row first.
+export const newestResultFirst = (a, b) => Number(b.resultId) - Number(a.resultId);
+
+// Which tests the analysis looks at: final ones in the window, newest first, at most maxTests. Pure.
+export function testsInWindow(tests, sinceDay, maxTests = 400) {
+  return tests.filter((t) => t.final && String(t.orderDate || '').slice(0, 10) >= sinceDay).slice(0, maxTests);
+}
+
+// Each query below runs for one patient (the page) or a range of patients (the sync worker, which keeps the rows
+// in the portal's copy): patId -> rows, in a fixed order.
 
 // Nursing vitals (OP triage and ward): BP, pulse, weight, height, SpO2. Blood sugar (cCBG) is never filled.
-export function listVitals(patId, sinceDay) {
-  return hisQuery(
+export async function listVitals(patId, sinceDay) {
+  const scope = onePatient(patId);
+  return (await vitalsByPatient(scope, sinceDay)).get(scope.patId) ?? [];
+}
+export async function vitalsByPatient(scope, sinceDay) {
+  return byPatient(await hisQuery(
     `Use KMCH_FrontOffice;
-     select d.dRecParam_Dt as date, d.iBPS as systolic, d.iBPD as diastolic, d.cPR as pulse,
+     select h.iPat_id as patId, d.dRecParam_Dt as date, d.iBPS as systolic, d.iBPD as diastolic, d.cPR as pulse,
             d.cWeight as weight, d.cHeight as height, d.cSPO as spo2, h.iIP_Id as ipId
      from Pat_Record_Param h
      join Pat_Record_Param_Dtl d on d.iPat_RecParam_Id = h.iPat_RecParam_Id and d.bActive = 1
-     where h.iPat_id = ${sqlInt(patId)} and d.dRecParam_Dt >= '${day(sinceDay)}'
-     order by d.dRecParam_Dt desc`,
+     where ${patScope(scope, 'h.iPat_id')} and d.dRecParam_Dt >= '${day(sinceDay)}'
+     order by d.dRecParam_Dt desc, d.iPat_RecParam_Dtl_Id desc`,
     { label: 'insightVitals' },
-  );
+  ));
 }
 
 // Prescribed medicines with their generic names (KMCH_Pharmacy Drug_Brand_Generic -> Drug_Generic; a
@@ -106,10 +115,14 @@ export function listVitals(patId, sinceDay) {
 // only: ward prescriptions also carry consumables (dialysers, gloves, sutures, cannulas), which the
 // pharmacy master marks iIsDrug = 0; IV fluids (Drug_Type 15, 59) are left out too.
 // ipId / dischargeMeds tell medicines given during a stay from those taken at home.
-export function listMedicineGenerics(patId, sinceDay) {
-  return hisQuery(
+export async function listMedicineGenerics(patId, sinceDay) {
+  const scope = onePatient(patId);
+  return (await medicineGenericsByPatient(scope, sinceDay)).get(scope.patId) ?? [];
+}
+export async function medicineGenericsByPatient(scope, sinceDay) {
+  return byPatient(await hisQuery(
     `Use kmch_frontoffice;
-     select ep.iEMR_Pres_id as presId, ep.dEMR_Pres_dt as date, ep.iIP_id as ipId, ep.iIsDischargeMeds as dischargeMeds,
+     select em.iPat_id as patId, ep.iEMR_Pres_id as presId, ep.dEMR_Pres_dt as date, ep.iIP_id as ipId, ep.iIsDischargeMeds as dischargeMeds,
             db.iDrug_Brand_id as brandId, db.cDrug_Brand as brand, emd.iDays_Prescribe as days,
             case when g.iDrug_Grp_id = 1 then g.cDrug_Generic end as generic
      from Emr_Meds em
@@ -118,49 +131,75 @@ export function listMedicineGenerics(patId, sinceDay) {
      join KMCH_Pharmacy.dbo.Drug_Brand db on db.iDrug_Brand_id = em.iDrug_Brand_id
      left join KMCH_Pharmacy.dbo.Drug_Brand_Generic bg on bg.iDrug_Brand_id = db.iDrug_Brand_id and bg.bActive = 1
      left join KMCH_Pharmacy.dbo.Drug_Generic g on g.iDrug_Generic_id = bg.iDrug_Generic_id
-     where em.iPat_id = ${sqlInt(patId)} and em.bActive = 1
+     where ${patScope(scope, 'em.iPat_id')} and em.bActive = 1
        and db.iEMR_Display = 1 and db.iItem_Type = 0 and db.iIsDrug = 1 and isnull(db.iDrug_Type, 0) not in (15, 59)
-       and ep.iIssue_Flag not in (2, 3) and ep.dEMR_Pres_dt >= '${day(sinceDay)}'`,
+       and ep.iIssue_Flag not in (2, 3) and ep.dEMR_Pres_dt >= '${day(sinceDay)}'
+     order by ep.dEMR_Pres_dt desc, ep.iEMR_Pres_id desc, emd.iEMR_Pres_Dtl_id, g.iDrug_Generic_id`,
     { label: 'insightMedicines' },
-  );
+  ));
 }
 
 // Diagnosis codes (ICD-10) recorded by medical records for the patient's stays and OP visits.
-// Coded from 2025: about 1 in 4 stays, very few OP visits.
+// Coded from 2025: about 1 in 4 stays, very few OP visits. `ipIds` are the stays to include.
 export async function listDiagnosisCodes(patId, ipIds) {
-  const ip = ipIds.length
-    ? await hisQuery(
+  const scope = onePatient(patId);
+  const all = (await diagnosisCodesByPatient(scope)).get(scope.patId);
+  return diagnosesForStays(all, ipIds);
+}
+export async function diagnosisCodesByPatient(scope) {
+  const [ip, op] = await Promise.all([
+    hisQuery(
       `Use KMCH_FrontOffice;
-       select p.iIp_id as ipId, c.cICD_10_CM_Code as code, c.cICD_10_CM_Name as name, p.dCreate_Dt as date
-       from Primary_ICD_Code p
+       select a.iPat_id as patId, p.iIp_id as ipId, c.cICD_10_CM_Code as code, c.cICD_10_CM_Name as name, p.dCreate_Dt as date
+       from Mast_IP_Admission a
+       join Primary_ICD_Code p on p.iIp_id = a.iIP_id
        join ICD_10_CM c on c.iICD_10_CM_id = p.iICD_10_CM_id
-       where p.bActive = 1 and p.iIp_id in (${ipIds.map(sqlInt).join(', ')})`,
+       where ${patScope(scope, 'a.iPat_id')} and p.bActive = 1
+       order by p.iPrimary_ICD_Code_id`,
       { label: 'insightIcdIp' },
-    )
-    : [];
-  const op = await hisQuery(
-    `Use KMCH_FrontOffice;
-     select p.iOP_id as opId, c.cICD_10_CM_Code as code, c.cICD_10_CM_Name as name, p.dCreate_Dt as date
-     from Primary_ICD_Code_OP p
-     join ICD_10_CM c on c.iICD_10_CM_id = p.iICD_10_CM_id
-     where p.bActive = 1 and p.iPat_id = ${sqlInt(patId)}`,
-    { label: 'insightIcdOp' },
-  );
-  return { ip, op };
+    ),
+    hisQuery(
+      `Use KMCH_FrontOffice;
+       select p.iPat_id as patId, p.iOP_id as opId, c.cICD_10_CM_Code as code, c.cICD_10_CM_Name as name, p.dCreate_Dt as date
+       from Primary_ICD_Code_OP p
+       join ICD_10_CM c on c.iICD_10_CM_id = p.iICD_10_CM_id
+       where ${patScope(scope, 'p.iPat_id')} and p.bActive = 1
+       order by p.iPrimary_ICD_Code_OP_id`,
+      { label: 'insightIcdOp' },
+    ),
+  ]);
+  const out = new Map();
+  const ipBy = byPatient(ip);
+  const opBy = byPatient(op);
+  for (const id of new Set([...ipBy.keys(), ...opBy.keys()])) out.set(id, { ip: ipBy.get(id) ?? [], op: opBy.get(id) ?? [] });
+  return out;
+}
+// Pure: the codes of these stays, and every OP code.
+export function diagnosesForStays(all, ipIds) {
+  const wanted = new Set(ipIds.map(Number));
+  return { ip: (all?.ip ?? []).filter((c) => wanted.has(Number(c.ipId))), op: all?.op ?? [] };
 }
 
 // Packages the patient was billed for (health checkups, antenatal packages ...), one row per bill.
-export function listBilledPackages(patId) {
-  return hisQuery(
+export async function listBilledPackages(patId) {
+  const scope = onePatient(patId);
+  return (await billedPackagesByPatient(scope)).get(scope.patId) ?? [];
+}
+export async function billedPackagesByPatient(scope) {
+  return byPatient(await hisQuery(
     `Use KMCH_Billing;
-     select distinct h.iBill_Hdr_id as billId, h.dBill_dt as date, mp.cPackage_Name as name
+     select distinct h.iPat_Id as patId, h.iBill_Hdr_id as billId, h.dBill_dt as date, mp.cPackage_Name as name
      from Bill_Header h
      join Bill_Package_Dtl d on d.iBill_Hdr_Id = h.iBill_Hdr_id
      join Mast_Package mp on mp.iPackage_id = d.iPackage_Id
-     where h.iPat_Id = ${sqlInt(patId)} and h.bActive = 1 and isnull(h.bBill_Cancel, 0) = 0`,
+     where ${patScope(scope, 'h.iPat_Id')} and h.bActive = 1 and isnull(h.bBill_Cancel, 0) = 0
+     order by billId, name`,
     { label: 'insightPackages' },
-  );
+  ));
 }
+
+// Rows with a date on or after a day (the copy may hold a slightly longer window than today's). Pure.
+export const sinceDayOnly = (rows, sinceDay) => (rows ?? []).filter((r) => String(r.date ?? '').slice(0, 10) >= sinceDay);
 
 // 'YYYY-MM-DD' only (the value is built by our own code, but checked before it goes into SQL).
 function day(v) {

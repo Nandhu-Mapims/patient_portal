@@ -48,8 +48,8 @@ export const NEW_ROWS = {
     patients: (r) => `select o.iPat_id as patId from ${FO}.EMR_Rad_Order_Cancel_Req_Dtl t
       join ${FO}.EMR_Rad_Order_Dtl d on d.iEMR_Rad_Order_Dtl_id = t.iEMR_Rad_Order_Dtl_id join ${FO}.EMR_Rad_Orders o on o.iEMR_Rad_Order_id = d.iEMR_Rad_Order_id where ${r}`,
   },
-  prescriptions: { table: `${FO}.Emr_Meds`, pk: 'iEMR_Meds_id', patients: (r) => `select t.iPat_id as patId from ${FO}.Emr_Meds t where ${r}`, modules: ['medicines'] },
-  opBills: { table: `${BILL}.Bill_Header`, pk: 'iBill_Hdr_id', patients: (r) => `select t.iPat_Id as patId from ${BILL}.Bill_Header t where ${r}`, modules: ['bills', 'insurance', 'physio'] },
+  prescriptions: { table: `${FO}.Emr_Meds`, pk: 'iEMR_Meds_id', patients: (r) => `select t.iPat_id as patId from ${FO}.Emr_Meds t where ${r}`, modules: ['medicines', 'insights'] },
+  opBills: { table: `${BILL}.Bill_Header`, pk: 'iBill_Hdr_id', patients: (r) => `select t.iPat_Id as patId from ${BILL}.Bill_Header t where ${r}`, modules: ['bills', 'insurance', 'physio', 'insights'] },
   ipBills: { table: `${BILL}.IP_Bill_Header`, pk: 'iBill_Hdr_id', patients: (r) => `select t.iPat_Id as patId from ${BILL}.IP_Bill_Header t where ${r}`, modules: ['bills', 'insurance', 'stays'] },
   receipts: {
     table: `${BILL}.Bill_Rept`, pk: 'iRept_id', modules: ['bills', 'insurance'],
@@ -87,6 +87,20 @@ export const NEW_ROWS = {
     patients: (r) => `select o.iPat_id as patId from ${PT}.Physio_Order_Cancel t join ${PT}.Physio_Order o on o.iPhysio_Order_id = t.iPhysio_Order_id where ${r}`,
   },
   photos: { table: `${FO}.Mast_Patient_IDProof`, pk: 'iMast_Patient_IDProof_Id', patients: (r) => `select t.ipat_id as patId from ${FO}.Mast_Patient_IDProof t where ${r}`, modules: ['photos'] },
+  // AI Health Insights rows.
+  vitals: {
+    table: `${FO}.Pat_Record_Param_Dtl`, pk: 'iPat_RecParam_Dtl_Id', modules: ['insights'],
+    patients: (r) => `select h.iPat_id as patId from ${FO}.Pat_Record_Param_Dtl t join ${FO}.Pat_Record_Param h on h.iPat_RecParam_Id = t.iPat_RecParam_Id where ${r}`,
+  },
+  stayDiagnoses: {
+    table: `${FO}.Primary_ICD_Code`, pk: 'iPrimary_ICD_Code_id', modules: ['insights'],
+    patients: (r) => `select i.iPat_id as patId from ${FO}.Primary_ICD_Code t join ${FO}.Mast_IP_Admission i on i.iIP_id = t.iIp_id where ${r}`,
+  },
+  visitDiagnoses: { table: `${FO}.Primary_ICD_Code_OP`, pk: 'iPrimary_ICD_Code_OP_id', patients: (r) => `select t.iPat_id as patId from ${FO}.Primary_ICD_Code_OP t where ${r}`, modules: ['insights'] },
+  billedPackages: {
+    table: `${BILL}.Bill_Package_Dtl`, pk: 'iBill_Package_Id', modules: ['insights'],
+    patients: (r) => `select h.iPat_Id as patId from ${BILL}.Bill_Package_Dtl t join ${BILL}.Bill_Header h on h.iBill_Hdr_id = t.iBill_Hdr_Id where ${r}`,
+  },
   // Every save of a summary adds a log row, so an edit after discharge reaches the copy, whatever its age.
   summaryEdits: {
     table: `${FO}.Mast_Dis_summary_log`, pk: 'iDisSummary_Log_Id', modules: ['discharge'],

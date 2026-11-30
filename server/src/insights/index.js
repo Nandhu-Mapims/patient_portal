@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
 import { memo } from '../his/cache.js';
-import { records } from '../records/index.js';
+import { records, modeFor } from '../records/index.js';
 import { listPacsStudies } from '../pacs/client.js';
 import { config } from '../config.js';
 import { AiError, aiEnabled, aiModelName, generateJson } from '../ai/index.js';
 import { translateAll, translationEnabled } from '../ai/sarvam.js';
-import { recentLabValues, listVitals, listMedicineGenerics, listDiagnosisCodes, listBilledPackages } from './queries.js';
-import { buildFacts, toAiView, identifiersOf, findLeaks, addMonths, todayIst, LAB_MONTHS, STAY_YEARS } from './snapshot.js';
+import { buildFacts, openStay, toAiView, identifiersOf, findLeaks, addMonths, todayIst, LAB_MONTHS, STAY_YEARS } from './snapshot.js';
 import { suggestCheckup } from './rules.js';
 import { PACKAGES, ADDONS, CHECKUP_INFO } from './catalog.js';
 import { SYSTEM_PROMPT, ANALYSIS_SCHEMA, suggestionForAi, buildPrompt, checkAnalysis, collectIds, textsOf, withTexts } from './analysis.js';
@@ -37,17 +36,21 @@ async function buildInsights({ patId, uhid }) {
     settle('admission', records.admission(patId), null),
     // Shares the Scans page's cache key.
     settle('scans', memo(`pacs:${uhid}`, 2 * 60 * 1000, () => listPacsStudies(uhid)), []),
-    settle('checkups', listBilledPackages(patId), []),
-    settle('vitals', listVitals(patId, since), []),
-    settle('medicines', listMedicineGenerics(patId, since), []),
+    settle('checkups', records.insightPackages(patId), []),
+    settle('vitals', records.insightVitals(patId, since), []),
+    settle('medicines', records.insightMedicines(patId, since), []),
   ]);
   const ipIds = visits.filter((v) => v.type === 'IP' && String(v.date).slice(0, 10) >= addMonths(today, -12 * STAY_YEARS)).map((v) => v.id);
   const [labs, diagnoses] = await Promise.all([
-    settle('lab', recentLabValues(tests, since), []),
-    settle('diagnoses', listDiagnosisCodes(patId, ipIds), { ip: [], op: [] }),
+    settle('lab', records.insightLabs(patId, tests, since), []),
+    settle('diagnoses', records.insightDiagnoses(patId, ipIds), { ip: [], op: [] }),
   ]);
 
-  const facts = buildFacts({ today, profile, admission, labs, vitals, medicines, visits, surgeries, diagnoses, scans, packages });
+  // The live admission cannot be read (HIS closed or down): a patient with a recent open stay is treated as
+  // admitted, so a checkup is never suggested to someone in a hospital bed.
+  const admissionUnknown = modeFor('visits') === 'store' || unavailable.includes('admission');
+  const inBed = admission || (admissionUnknown ? openStay(visits, today) : null);
+  const facts = buildFacts({ today, profile, admission: inBed, labs, vitals, medicines, visits, surgeries, diagnoses, scans, packages });
   const aiView = toAiView(facts);
   const suggestion = suggestCheckup(facts);
   const ids = identifiersOf({ profile, uhid, visits });

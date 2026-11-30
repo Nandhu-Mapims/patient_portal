@@ -13,6 +13,10 @@ import { listSurgeries } from '../his/queries/surgery.js';
 import { listPhysio } from '../his/queries/physio.js';
 import { getStayDetails, getCurrentAdmission, EMPTY_STAY_DETAILS } from '../his/queries/stay.js';
 import { listDischargeSummaries } from '../his/queries/discharge.js';
+import {
+  recentLabValues, listVitals, listMedicineGenerics, listDiagnosisCodes, listBilledPackages,
+  testsInWindow, newestResultFirst, diagnosesForStays, sinceDayOnly,
+} from '../insights/queries.js';
 import { STORE_MODELS } from '../store/models.js';
 import { isCovered } from '../store/coverage.js';
 import { storeList, storeDoc } from '../store/read.js';
@@ -93,9 +97,22 @@ export async function storeLabTrend(patId, paramId) {
     paramId: String(Number(paramId)), // as getLabTrend returns it (text, from the SQL-safe id)
     name: first.name,
     unit: points.at(-1).unit,
-    points: points.map(({ paramId: _p, name: _n, resultId: _r, ...p }) => p),
+    points: points.map(({ paramId: _p, name: _n, resultId: _r, range: _g, critLow: _l, critHigh: _h, ...p }) => p),
   };
 }
+
+// AI Health Insights: recentLabValues' answer from the points kept with each copied result.
+export async function storeLabValues(patId, tests, sinceDay) {
+  const ids = testsInWindow(tests, sinceDay).map((t) => `labres:${t.itemId}`);
+  if (!ids.length) return [];
+  const docs = await STORE_MODELS.labResults.find({ _id: { $in: ids }, patId: Number(patId), removedAt: null }, { trend: 1 }).lean();
+  return docs.flatMap((d) => d.trend || []).sort(newestResultFirst)
+    .map(({ paramId, name, testName, date, value, display, unit, range, flag, critLow, critHigh }) => (
+      { paramId, name, testName, date, value, display, unit, range, flag, critLow, critHigh }));
+}
+
+// The patient's other Insights rows in the copy (sync module `insights`), or none.
+export const storeInsightRows = (patId) => dataOf('insightRecords', `ai:${Number(patId)}`, patId, {});
 
 // The copy's own record of one stay, in getOwnedStay's shape (ownership: the stay is on this patient).
 async function storeOwnedStay(patId, ipId) {
@@ -149,6 +166,23 @@ export const records = {
     live: () => getStayDetails(id, ipId), store: () => dataOf('stayDetails', `stay:${Number(ipId)}`, id, { ...EMPTY_STAY_DETAILS }),
   }),
   dischargeSummaries: (id) => read('discharge', id, { live: () => listDischargeSummaries(id), store: () => storeList('dischargeSummaries', id) }),
+
+  // AI Health Insights inputs (src/insights/queries.js).
+  insightLabs: (id, tests, since) => read('lab', id, {
+    live: () => recentLabValues(tests, since), store: () => storeLabValues(id, tests, since),
+  }),
+  insightVitals: (id, since) => read('insights', id, {
+    live: () => listVitals(id, since), store: async () => sinceDayOnly((await storeInsightRows(id)).vitals, since),
+  }),
+  insightMedicines: (id, since) => read('insights', id, {
+    live: () => listMedicineGenerics(id, since), store: async () => sinceDayOnly((await storeInsightRows(id)).medicines, since),
+  }),
+  insightDiagnoses: (id, ipIds) => read('insights', id, {
+    live: () => listDiagnosisCodes(id, ipIds), store: async () => diagnosesForStays((await storeInsightRows(id)).diagnoses, ipIds),
+  }),
+  insightPackages: (id) => read('insights', id, {
+    live: () => listBilledPackages(id), store: async () => (await storeInsightRows(id)).packages ?? [],
+  }),
 
   // The admission happening now is only ever live: it changes by the hour, and when HIS is closed
   // (every module on `store`) nobody is admitted.

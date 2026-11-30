@@ -205,3 +205,25 @@ test('rules: a recent result beyond the lab critical limits is a notice', () => 
   assert.equal(s.notices[0].test, 'POTASSIUM');
   assert.equal(s.notices[0].direction, 'High');
 });
+
+test('copied insight rows are read with the same window and stays as the live queries', async () => {
+  const { testsInWindow, sinceDayOnly, diagnosesForStays, newestResultFirst } = await import('../src/insights/queries.js');
+  const t = (itemId, orderDate, final = true) => ({ itemId, orderDate, final });
+  assert.deepEqual(testsInWindow([t(3, '2026-11-01T10:00:00'), t(2, '2026-10-01', false), t(1, '2020-01-01')], '2024-11-30').map((x) => x.itemId), [3]);
+  assert.equal(testsInWindow([t(1, '2026-01-01'), t(2, '2026-01-01')], '2024-11-30', 1).length, 1);
+  assert.deepEqual(sinceDayOnly([{ date: '2024-11-30T00:00:00' }, { date: '2024-11-29T23:59:00' }], '2024-11-30').length, 1);
+  assert.deepEqual(sinceDayOnly(undefined, '2024-11-30'), []);
+  const all = { ip: [{ ipId: 5, code: 'A' }, { ipId: 6, code: 'B' }], op: [{ code: 'C' }] };
+  assert.deepEqual(diagnosesForStays(all, ['6']), { ip: [{ ipId: 6, code: 'B' }], op: [{ code: 'C' }] });
+  assert.deepEqual(diagnosesForStays(undefined, []), { ip: [], op: [] });
+  assert.deepEqual([{ resultId: 1 }, { resultId: 3 }, { resultId: 2 }].sort(newestResultFirst).map((x) => x.resultId), [3, 2, 1]);
+});
+
+test('openStay: a recent stay without a discharge counts as admitted, an old one never closed does not', async () => {
+  const { openStay } = await import('../src/insights/snapshot.js');
+  const ip = (date, dischargeDate = null) => ({ type: 'IP', date, dischargeDate });
+  assert.ok(openStay([ip('2026-11-28T10:00:00')], '2026-11-30'));
+  assert.equal(openStay([ip('2026-11-20T10:00:00', '2026-11-25T10:00:00')], '2026-11-30'), null);
+  assert.equal(openStay([ip('2025-01-01T10:00:00')], '2026-11-30'), null);
+  assert.equal(openStay([{ type: 'OP', date: '2026-11-29T10:00:00' }], '2026-11-30'), null);
+});

@@ -542,3 +542,21 @@ updated" note, and the discharge summary shown from the copy.
   - A draft's text is not copied.
   - Every save of a summary adds a row to `Mast_Dis_summary_log`; the worker watches it, so an edit after discharge
     reaches the copy at the next scan.
+
+### AI Health Insights from the copy: 30 Nov 2026
+
+- **Module `insights`** (collection `insightRecords`, one record per patient who has any): vitals and medicine
+  generics of the last 24 months, diagnosis codes, billed packages. The lab's critical limits and range text are
+  kept with each copied result's trend points. Setting: `DATA_SOURCE_INSIGHTS`.
+- **Kept current:** vitals, stay and visit diagnoses and billed packages are watched as new rows; prescriptions and
+  OP bills also queue this module. Edits without a new row wait for the weekly refresh.
+- **Admission unknown** (HIS closed or down): a patient with an open stay from the last 90 days counts as admitted,
+  so a checkup is not suggested to someone in a hospital bed.
+- **Fixed order:** lab values use the newest result row first, so a test shows its newest normal range. 271 of 272
+  live fingerprints (34 patients) were unchanged; one AI view differs in two range texts.
+- **Checked with HIS unreachable** (dead HIS address, `DATA_SOURCE=store`) against live HIS, 34 patients: all signed
+  in, and Insights and 17 other pages were identical. Not compared: "new since last visit" (it depends on the previous
+  sign-in). The current admission card is empty by design.
+- **Size:** 758 of about 13,800 recent patients have a record, about 5 KB each.
+- **Existing copies need `backfill insights` and `backfill lab --restart` once.** Do not run a backfill beside the worker in working
+  hours: each process has its own limit of 4 HIS queries, and one test run timed out HIS.

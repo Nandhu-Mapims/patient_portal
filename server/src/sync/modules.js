@@ -13,6 +13,8 @@ import { surgeriesByPatient } from '../his/queries/surgery.js';
 import { physioByPatient } from '../his/queries/physio.js';
 import { stayDetailsByPatient } from '../his/queries/stay.js';
 import { dischargeSummariesByPatient, summaryIsFinal } from '../his/queries/discharge.js';
+import { vitalsByPatient, medicineGenericsByPatient, diagnosisCodesByPatient, billedPackagesByPatient } from '../insights/queries.js';
+import { addMonths, todayIst, LAB_MONTHS } from '../insights/snapshot.js';
 import { recordsOf } from '../store/docs.js';
 import { sanitizeHtml } from '../store/sanitize.js';
 
@@ -169,6 +171,29 @@ export const MODULES = {
       }
       return { photos: out };
     },
+  },
+};
+
+// (after MODULES) The rows AI Health Insights reads besides the lists above: one record per patient who has any.
+// Vitals and medicines: the window the analysis uses. No names or free-text notes.
+MODULES.insights = {
+  batch: 5000,
+  async load(scope) {
+    const since = addMonths(todayIst(), -LAB_MONTHS);
+    const [vitals, medicines, diagnoses, packages] = await Promise.all([
+      vitalsByPatient(scope, since), medicineGenericsByPatient(scope, since), diagnosisCodesByPatient(scope), billedPackagesByPatient(scope),
+    ]);
+    const out = new Map();
+    for (const id of new Set([...vitals.keys(), ...medicines.keys(), ...diagnoses.keys(), ...packages.keys()])) {
+      out.set(id, [{
+        _id: `ai:${id}`, date: null,
+        data: {
+          vitals: vitals.get(id) ?? [], medicines: medicines.get(id) ?? [],
+          diagnoses: diagnoses.get(id) ?? { ip: [], op: [] }, packages: packages.get(id) ?? [],
+        },
+      }]);
+    }
+    return { insightRecords: out };
   },
 };
 
