@@ -164,9 +164,12 @@ export const records = {
   },
 };
 
-// The discharge summary itself (cleaned HTML) from the copy, only if it belongs to this patient's stay.
+// A stay's discharge summary (cleaned HTML) from the copy, only if it belongs to this patient. The caller shows
+// it only when it is final (summaryIsFinal).
 export async function storeDischargeSummary(patId, ipId) {
-  const docs = await STORE_MODELS.dischargeSummaries.find({ patId: Number(patId), removedAt: null, 'data.ipId': Number(ipId) }).sort({ seq: 1 }).lean();
+  const docs = await STORE_MODELS.dischargeSummaries.find({
+    patId: Number(patId), removedAt: null, 'data.ipId': Number(ipId),
+  }).sort({ seq: 1 }).lean();
   const d = docs[0];
   return d ? { summary: d.data, html: d.html || '' } : null;
 }

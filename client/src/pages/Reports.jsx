@@ -82,7 +82,7 @@ function StayDocuments({ stay, onOpen }) {
             <span className="doc-icon"><Icon name={d.icon} size={18} /></span>
             <span className="doc-text">
               <strong>{d.label}</strong>
-              <span>View report</span>
+              <span>{d.type === 'summary' ? 'Final · View summary' : 'View report'}</span>
             </span>
             <Icon name="chevronRight" size={18} className="doc-arrow" />
           </button>

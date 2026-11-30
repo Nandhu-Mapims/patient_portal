@@ -87,6 +87,12 @@ export const NEW_ROWS = {
     patients: (r) => `select o.iPat_id as patId from ${PT}.Physio_Order_Cancel t join ${PT}.Physio_Order o on o.iPhysio_Order_id = t.iPhysio_Order_id where ${r}`,
   },
   photos: { table: `${FO}.Mast_Patient_IDProof`, pk: 'iMast_Patient_IDProof_Id', patients: (r) => `select t.ipat_id as patId from ${FO}.Mast_Patient_IDProof t where ${r}`, modules: ['photos'] },
+  // Every save of a summary adds a log row, so an edit after discharge reaches the copy, whatever its age.
+  summaryEdits: {
+    table: `${FO}.Mast_Dis_summary_log`, pk: 'iDisSummary_Log_Id', modules: ['discharge'],
+    patients: (r) => `select i.iPat_id as patId from ${FO}.Mast_Dis_summary_log t
+      join ${FO}.Mast_Dis_Summary s on s.iDisChrg_id = t.iDisChrg_id join ${FO}.Mast_IP_Admission i on i.iIP_id = s.iIP_id where ${r}`,
+  },
   summaries: {
     table: `${FO}.Mast_Dis_Summary`, pk: 'iDisChrg_id', modules: ['discharge'],
     patients: (r) => `select i.iPat_id as patId from ${FO}.Mast_Dis_Summary t join ${FO}.Mast_IP_Admission i on i.iIP_id = t.iIP_id where ${r}`,
@@ -248,15 +254,16 @@ async function openStays() {
   return { checked: docs.length, hits, changed: hits.filter((h) => h.reason === 'discharged') };
 }
 
-// Discharge summaries not yet signed, or from the last two weeks: signed, withdrawn or their discharge date
-// corrected in HIS since (the summary's own discharge date is often fixed after it is first saved).
+// Discharge summaries of the last two weeks: withdrawn, or a date corrected in HIS since (the discharge date is
+// often fixed after first saving). Edits to the text are caught by the summary log (NEW_ROWS.summaryEdits), and
+// the discharge itself by openStays.
 async function openSummaries() {
-  const docs = await openDocs('dischargeSummaries', { $or: [{ 'data.signed': { $ne: 1 } }, { date: { $gte: daysAgo(14) } }] });
+  const docs = await openDocs('dischargeSummaries', { date: { $gte: daysAgo(14) } });
   const hits = [];
   for (const part of chunks(docs)) {
     const rows = await hisQuery(
       `select s.iDisChrg_id as summaryId, s.bSign as signed, s.dSign_Dt as signedOn, s.bActive as active,
-              isnull(s.dDisChrg_dt, i.dDisCharge_Dt) as dischargedOn
+              isnull(s.dDisChrg_dt, i.dDisCharge_Dt) as dischargedOn, i.dDisCharge_Dt as stayDischargedOn
        from ${FO}.Mast_Dis_Summary s
        left join ${FO}.Mast_IP_Admission i on i.iIP_id = s.iIP_id
        where s.iDisChrg_id in (${part.map((d) => sqlInt(d.data.summaryId)).join(', ')})`,
@@ -265,7 +272,9 @@ async function openSummaries() {
     const fresh = new Map(rows.map((r) => [r.summaryId, r]));
     for (const d of part) {
       const f = fresh.get(d.data.summaryId);
-      if (!f || Number(f.active) !== 1 || differs(d.data, f, ['signed', 'signedOn', 'dischargedOn'])) hits.push({ patId: d.patId, modules: ['discharge'], reason: 'summaryChanged' });
+      if (!f || Number(f.active) !== 1 || differs(d.data, f, ['signed', 'signedOn', 'dischargedOn', 'stayDischargedOn'])) {
+        hits.push({ patId: d.patId, modules: ['discharge'], reason: 'summaryChanged' });
+      }
     }
   }
   return { checked: docs.length, hits };

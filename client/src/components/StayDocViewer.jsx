@@ -97,7 +97,7 @@ export function SummaryViewer({ ipId, title, onClose }) {
        <style>${FRAME_CSS}</style></head><body>${d.html}</body></html>`
     : '';
   return (
-    <Frame title={title} icon="file" tone="brand" note={d?.signedOn ? `Signed ${fmtDate(d.signedOn)}` : ''} onClose={onClose}>
+    <Frame title={title} icon="file" tone="brand" note={d ? (d.signedOn ? `Final · signed ${fmtDate(d.signedOn)}` : 'Final') : ''} onClose={onClose}>
       {s.loading && <Loading label="Opening summary…" />}
       {s.error && <Failed message={s.error} />}
       {d && (

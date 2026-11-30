@@ -12,7 +12,7 @@ import { insuranceByPatient } from '../his/queries/insurance.js';
 import { surgeriesByPatient } from '../his/queries/surgery.js';
 import { physioByPatient } from '../his/queries/physio.js';
 import { stayDetailsByPatient } from '../his/queries/stay.js';
-import { dischargeSummariesByPatient } from '../his/queries/discharge.js';
+import { dischargeSummariesByPatient, summaryIsFinal } from '../his/queries/discharge.js';
 import { recordsOf } from '../store/docs.js';
 import { sanitizeHtml } from '../store/sanitize.js';
 
@@ -148,7 +148,8 @@ export const MODULES = {
     batch: 5000,
     async load(scope) {
       const map = await dischargeSummariesByPatient(scope);
-      const ids = [...map.values()].flat().map((d) => d.summaryId);
+      // A draft (patient not discharged yet) is never shown, so its text is not copied; discharge re-copies it.
+      const ids = [...map.values()].flat().filter((d) => summaryIsFinal({ dischargedOn: d.stayDischargedOn })).map((d) => d.summaryId);
       const html = await summaryHtml(ids);
       return {
         dischargeSummaries: recordsOf(map, (d) => ({

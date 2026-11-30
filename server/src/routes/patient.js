@@ -8,6 +8,7 @@ import { memo } from '../his/cache.js';
 import { isAfter } from '../lastSeen.js';
 import { stayAvailability } from '../reports/warm.js';
 import { recordsStatus } from '../records/status.js';
+import { summaryIsFinal } from '../his/queries/discharge.js';
 import { getInsights, updateConsent, runAnalysis } from '../insights/index.js';
 import { AiError } from '../ai/index.js';
 import { buildTimeline } from '../timeline.js';
@@ -261,14 +262,12 @@ patientRouter.get('/stays/:ipId/reports', audit('view.stayReports'), async (req,
       const [summary, tests] = await Promise.all([storeDischargeSummary(id, stay.ipId), records.labTests(id)]);
       return res.json({
         ipId: stay.ipId, ipNo: stay.ipNo, source: 'copy',
-        // As the report service: a summary with content is shown. HIS almost never sets the signed flag
-        // (bSign = 1 on 7 of the latest 5,000 summaries), so it cannot be the rule.
-        summary: Boolean(summary?.html),
+        summary: summaryIsFinal(stay) && Boolean(summary?.html),
         lab: tests.some((t) => t.ipId === stay.ipId && t.final),
       });
     }
     const available = await stayAvailability(stay.ipNo);
-    res.json({ ipId: stay.ipId, ipNo: stay.ipNo, source: 'service', ...available });
+    res.json({ ipId: stay.ipId, ipNo: stay.ipNo, source: 'service', ...available, summary: summaryIsFinal(stay) && available.summary });
   } catch (err) {
     next(err);
   }
@@ -280,8 +279,8 @@ patientRouter.get('/stays/:ipId/summary', audit('view.report'), viewerOnly, asyn
   try {
     const stay = await ownedStayOr404(req, res);
     if (!stay) return;
-    const doc = await storeDischargeSummary(req.patient.patId, stay.ipId);
-    if (!doc || !doc.html) return res.status(404).json({ code: 'NOT_FOUND', message: 'Discharge summary not available.' });
+    const doc = summaryIsFinal(stay) ? await storeDischargeSummary(req.patient.patId, stay.ipId) : null;
+    if (!doc?.html) return res.status(404).json({ code: 'NOT_FOUND', message: 'The discharge summary is available after discharge.' });
     const { doctor, department, admittedOn, dischargedOn, signedOn } = doc.summary;
     res.json({ ipNo: stay.ipNo, doctor, department, admittedOn, dischargedOn, signedOn, html: doc.html });
   } catch (err) {
@@ -315,6 +314,9 @@ patientRouter.get('/stays/:ipId/reports/:type', audit('view.report'), viewerOnly
     }
     const stay = await ownedStayOr404(req, res);
     if (!stay) return;
+    if (req.params.type === 'summary' && !summaryIsFinal(stay)) {
+      return res.status(404).json({ code: 'NOT_FOUND', message: 'The discharge summary is available after discharge.' });
+    }
     await streamStayReport(stay.ipNo, req.params.type, res);
   } catch (err) {
     next(err);

@@ -320,7 +320,7 @@ incremental sync is in place.
 ### Phase 3: done 26 Nov 2026
 
 **Census entries left out** (user decision): `Mast_Patient.iPat_Type_id = 62`, the "Zpatient" dummy
-registrations (price list 1006 "ZPRICELIST"; 493,903 since Mar 2024).
+registrations (by patient type only; 493,903 since Mar 2024).
 - `patScope` excludes them from every query, so neither the pages nor the copy read them.
 - They cannot sign in.
 - See `docs/data-mapping.md`.
@@ -528,3 +528,16 @@ updated" note, and the discharge summary shown from the copy.
 - what to do if HIS is closed.
 
 **Tests:** 114 server tests pass, including the health rules and the alert start, remind and clear logic.
+
+### Decisions: 30 Nov 2026
+
+- **Zpatients are decided by patient type only** (`Mast_Patient.iPat_Type_id = 62`). Bills, visits and price lists
+  are not part of the rule. `KMCH_Billing.Mast_ConcessionSource` names type 62 ZPATIENT. The 547 such patients with
+  a 2026 visit marked as another type stay ignored; other patients' visits marked type 62 stay shown.
+- **A discharge summary is final, and shown, once the patient is discharged** (`Mast_IP_Admission.dDisCharge_Dt`),
+  signed or not. Before discharge it is a draft and is not shown. This replaces the phase 5 rule, and the signed-only
+  rule tried the same day (HIS signed 19 of 14,059 summaries since Jan 2026).
+  - It applies to the copy and to the report service PDF (`summaryIsFinal` in `queries/discharge.js`).
+  - A draft's text is not copied.
+  - Every save of a summary adds a row to `Mast_Dis_summary_log`; the worker watches it, so an edit after discharge
+    reaches the copy at the next scan.

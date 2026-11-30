@@ -22,7 +22,8 @@ export function sqlUhid(value) {
 export const MAX_PAT_RANGE = 20000;
 
 // Census entries: dummy patients registered for the bed census ("Zpatient"), never real people.
-// Mast_Patient.iPat_Type_id 62 (price list 1006 "ZPRICELIST", since Mar 2024; ~494k of 5.29M patients).
+// Decided by patient type only: Mast_Patient.iPat_Type_id 62, "ZPATIENT" in KMCH_Billing..Mast_ConcessionSource
+// (since Mar 2024; ~494k of 5.29M patients). Bills, visits and price lists are not part of the rule.
 // They cannot sign in, and nothing of theirs is read or copied (user decision, 26 Nov 2026).
 export const CENSUS_PAT_TYPE = 62;
 const notCensus = (column) =>

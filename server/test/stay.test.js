@@ -59,3 +59,11 @@ test('surgeries: urgency, category, department, time taken and anaesthetists', (
   assert.equal(odd.category, null);
   assert.deepEqual(odd.anaesthetists, []);
 });
+
+test('discharge summary: final once the patient is discharged, signed or not', async () => {
+  const { summaryIsFinal } = await import('../src/his/queries/discharge.js');
+  assert.equal(summaryIsFinal({ ipId: 1, dischargedOn: '2026-11-28T13:53:00' }), true);
+  assert.equal(summaryIsFinal({ ipId: 1, dischargedOn: null, signed: 1 }), false); // still admitted: a draft
+  assert.equal(summaryIsFinal({ ipId: 1, dischargedOn: '' }), false);
+  assert.equal(summaryIsFinal(null), false);
+});
