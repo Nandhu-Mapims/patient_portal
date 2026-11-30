@@ -26,6 +26,7 @@ export function isAuditStoreReady() {
   return mongoReady && mongoose.connection.readyState === 1;
 }
 
+const RETRY_MS = 10000;
 export async function connectAuditStore() {
   if (!config.mongoUri) {
     console.warn('[audit] MONGO_URI not set: audit events go to stdout');
@@ -36,7 +37,9 @@ export async function connectAuditStore() {
     mongoReady = true;
     console.log('[audit] connected to MongoDB');
   } catch (err) {
-    console.error(`[audit] MongoDB unavailable (${err.message}); audit events go to stdout`);
+    console.error(`[audit] MongoDB unavailable (${err.message}); audit events go to stdout, trying again in ${RETRY_MS / 1000} s`);
+    // Keep trying: mongoose reconnects by itself only after a first successful connection.
+    setTimeout(connectAuditStore, RETRY_MS).unref();
   }
 }
 

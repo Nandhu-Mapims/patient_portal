@@ -1,0 +1,12 @@
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/*.tmp.mjs
+.git
+docs
+his schema
+portal details
+server/test
+server/scripts
+*.md

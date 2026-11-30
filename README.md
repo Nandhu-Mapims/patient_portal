@@ -35,7 +35,7 @@ Dev helper: `cd server && npm run try -- <iPat_id> [module]` runs every screen's
 prints only to the terminal.
 
 Sync worker (the portal's own copy of HIS records, `docs/data-store-plan.md`). Running it on the VPS, the first
-backfill, switching pages to the copy, alerts: `docs/vps-runbook.md` (service files in `deploy/`). The commands print
+backfill, switching pages to the copy, alerts: `docs/vps-docker.md` (Docker) or `docs/vps-runbook.md` (Linux services in `deploy/`). The commands print
 ids, counts and timings only:
 
 ```bash

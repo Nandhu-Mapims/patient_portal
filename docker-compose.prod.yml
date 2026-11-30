@@ -1,0 +1,98 @@
+# APH patient portal on a VPS, closed to the internet (docs/vps-docker.md).
+# Ports: frontend 1005, backend 2005, MongoDB 3005, each on the VPS's own 127.0.0.1 only, so nothing is reachable
+# from outside; the portal is opened through an SSH tunnel. Keep the 127.0.0.1 in every "ports:" line: sign-in is
+# by UHID alone, and Docker's published ports bypass ufw.
+name: aph-portal
+
+x-app: &app
+  image: aph-portal:latest
+  restart: unless-stopped
+  init: true                 # so the backend stops at once when asked (Node as process 1 ignores signals)
+  stop_signal: SIGINT        # the worker finishes its current step before stopping
+  stop_grace_period: 2m
+  depends_on:
+    mongo: { condition: service_healthy }
+  environment:
+    MONGO_URI: mongodb://aphportal:${MONGO_APP_PASSWORD:?set it in .env}@mongo:27017/aph_portal?authSource=aph_portal
+    PORT: "4100"
+    TZ: Asia/Kolkata
+  volumes:
+    - ${PORTAL_ENV_FILE:-./server/.env}:/run/portal.env:ro
+  networks: [portal]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+  logging: &logs
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-1}"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set it in .env}
+      MONGO_INITDB_DATABASE: aph_portal
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?set it in .env}
+    volumes:
+      - mongo_data:/data/db
+      - ./deploy/mongo-init.js:/docker-entrypoint-initdb.d/10-portal-user.js:ro
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-3005}:27017"
+    networks: [portal]
+    healthcheck:
+      # As the portal connects: over the network, with its own user. While MongoDB creates its users on first
+      # start it answers on 127.0.0.1 only, so a local ping would report ready too early.
+      test: ["CMD-SHELL", "mongosh --quiet \"mongodb://aphportal:$$MONGO_APP_PASSWORD@mongo:27017/aph_portal?authSource=aph_portal\" --eval 'db.runCommand({ping:1}).ok' | grep -q 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+    logging: *logs
+
+  # What people open, from a PC with: ssh -N -L 1005:127.0.0.1:1005 <user>@<vps>  ->  http://localhost:1005
+  frontend:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-1005}:8080"
+    networks: [portal]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    logging: *logs
+
+  # The API and the built web app.
+  api:
+    <<: *app
+    build:
+      context: .
+      args:
+        VITE_HOSPITAL_SITE_URL: ${VITE_HOSPITAL_SITE_URL:-}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-2005}:4100"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Keeps the copy of the HIS records current. Start it before the first backfill.
+  worker:
+    <<: *app
+    command: ["node", "--env-file=/run/portal.env", "src/sync/cli.js", "worker"]
+
+networks:
+  portal:
+
+volumes:
+  mongo_data:

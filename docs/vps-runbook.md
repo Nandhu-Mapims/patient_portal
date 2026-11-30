@@ -118,7 +118,7 @@ itself at 06:00 and resumes where it stopped if run again.
 ```bash
 sudo -u aphportal tmux new -s backfill
 cd /opt/aph-portal/server
-node --env-file=.env src/sync/cli.js backfill all --until 06:00
+TZ=Asia/Kolkata node --env-file=.env src/sync/cli.js backfill all --until 06:00
 # detach: Ctrl+B then D; come back: sudo -u aphportal tmux attach -t backfill
 ```
 

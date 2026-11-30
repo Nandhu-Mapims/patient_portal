@@ -15,6 +15,7 @@ User=aphportal
 WorkingDirectory=/opt/aph-portal/server
 ExecStart=/usr/bin/node --env-file=/opt/aph-portal/server/.env src/sync/cli.js worker
 Environment=NODE_ENV=production
+Environment=TZ=Asia/Kolkata
 Restart=always
 RestartSec=30
 # Ctrl+C equivalent: the worker finishes its current step, then stops.
