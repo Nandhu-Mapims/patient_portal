@@ -79,16 +79,19 @@ export async function backfill(name, { from, to, batch: batchSize, pauseMs = 100
   try {
     let size = batch;
     const min = Math.max(100, Math.floor(batch / 8));
+    let cap = MAX_PAT_RANGE; // after a failed attempt: the size that worked, kept for CAP_BATCHES batches
+    let capLeft = 0;
     while (next <= end) {
       if (shouldStop()) { log(`[sync] ${name}: stopping, next run resumes at ${next}`); break; }
       const t0 = Date.now();
-      const { scope, counts, size: used } = await runBatch(name, next, end, size, min);
+      const { scope, counts, size: used, retried } = await runBatch(name, next, end, size, min);
       const ms = Date.now() - t0;
       for (const [k, v] of Object.entries(counts)) totals[k] = (totals[k] || 0) + v;
       next = scope.toPatId + 1;
       await save({ nextPatId: next, totals });
       log(`[sync] ${name} ${scope.fromPatId}-${scope.toPatId}: ${fmt(counts)} (${ms} ms)`);
-      size = nextBatchSize(used, ms, { min });
+      if (retried) { cap = used; capLeft = CAP_BATCHES; } else if (capLeft > 0 && --capLeft === 0) cap = MAX_PAT_RANGE;
+      size = retried ? used : nextBatchSize(used, ms, { min, max: cap });
       if (pauseMs) await sleep(pauseMs);
     }
   } catch (err) {
@@ -104,9 +107,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (c) => Object.entries(c).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing';
 
 // Pure: the next batch size from how long the last one took. Quick batches (little data) double, slow ones
-// halve, within [min, MAX_PAT_RANGE]; anything in between keeps its size.
-export const FAST_MS = 1500;
-export const SLOW_MS = 10000;
+// halve, within [min, MAX_PAT_RANGE]; anything in between keeps its size. Small batches cost HIS more per
+// patient, and from the VPS even an empty batch takes over a second, so FAST_MS must be well above that:
+// with 1.5 s, batches halved by one slow spell never grew back. Doubling a FAST_MS batch stays below SLOW_MS.
+export const FAST_MS = 4000;
+export const SLOW_MS = 12000;
+export const CAP_BATCHES = 20;
 export function nextBatchSize(size, ms, { min = 100, max = MAX_PAT_RANGE } = {}) {
   let next = size;
   if (ms < FAST_MS) next = size * 2;
@@ -121,7 +127,7 @@ async function runBatch(name, from, end, size, min, tries = 3) {
   for (let i = 1; ; i++) {
     const scope = { fromPatId: from, toPatId: Math.min(end, from + s - 1) };
     try {
-      return { scope, counts: await syncModule(name, scope), size: s };
+      return { scope, counts: await syncModule(name, scope), size: s, retried: i > 1 };
     } catch (err) {
       if (i >= tries) throw err;
       s = Math.max(min, Math.floor(s / 2));

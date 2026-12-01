@@ -110,9 +110,9 @@ The worker must be running **before** the backfill. Anything added to HIS while 
 found by its scans. On the development PC the copy was made first, and the patients admitted in between were
 exactly the mismatches the checks found.
 
-## 6. First full copy (backfill): one night
+## 6. First full copy (backfill): at night
 
-About **6 hours** for all patients (census "Zpatients" are left out). Start it in the evening. It stops by
+Allow **two or three nights** for all patients (census "Zpatients" are left out). Start it in the evening. It stops by
 itself at 06:00 and resumes where it stopped if run again.
 
 ```bash

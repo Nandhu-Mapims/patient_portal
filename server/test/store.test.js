@@ -100,4 +100,9 @@ test('nextBatchSize: quick batches grow to the range cap, slow ones shrink to th
   assert.equal(nextBatchSize(5000, 5000), 5000); // in between: unchanged
   assert.equal(nextBatchSize(5000, SLOW_MS + 1), 2500);
   assert.equal(nextBatchSize(300, SLOW_MS + 1, { min: 250 }), 250);
+  assert.ok(SLOW_MS > 2 * FAST_MS); // a doubled batch must not count as slow at once
+  // After a slow spell the size must grow back, even where every batch takes about 2 s (the VPS).
+  let size = 625;
+  for (let i = 0; i < 10; i++) size = nextBatchSize(size, 1200 + 0.8 * size, { min: 625 });
+  assert.ok(size >= 5000, `stuck at ${size}`);
 });

@@ -17,7 +17,7 @@ people open it through an SSH tunnel.
 > **On a VPS that also runs a website:** never point its nginx, Traefik or other proxy at ports 1005 or 2005, never
 > join its Docker networks to this one, and run every command below from `/docker/aph-portal`.
 
-> **No backups yet.** Until HIS is closed, the copy can be rebuilt from HIS in one night. After that it cannot.
+> **No backups yet.** Until HIS is closed, the copy can be rebuilt from HIS in a few nights. After that it cannot.
 
 ## 1. What the VPS needs
 
@@ -93,9 +93,9 @@ ssh -N -L 1005:127.0.0.1:1005 <user>@<vps>
 
 At this point pages read live HIS, and the copy is empty.
 
-## 6. First full copy: one night
+## 6. First full copy: at night
 
-About 6 hours (an estimate). Start it in the evening. It stops at 06:00 India time and continues the next
+Allow two or three nights (the first 9-hour night did 3 of 14 modules). Start it in the evening. It stops at 06:00 India time and continues the next
 evening if it is run again. The worker and the copy together make up to 8 HIS queries at a time, so do not run it in
 working hours.
 
