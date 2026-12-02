@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { assertReadOnly } from './sql.js';
+import { hisConnected } from '../control.js';
 
 export class HisUnavailableError extends Error {
   constructor(message, cause) {
@@ -44,6 +45,7 @@ function extractRows(payload) {
 export async function hisQuery(sql, { label = 'query' } = {}) {
   assertReadOnly(sql);
   if (!config.his.url) throw new HisUnavailableError(`HIS ${label}: HIS_URL is not set`);
+  if (!(await hisConnected())) throw new HisUnavailableError(`HIS ${label}: disconnected on the monitor page`);
   await acquire();
   const started = Date.now();
   const controller = new AbortController();

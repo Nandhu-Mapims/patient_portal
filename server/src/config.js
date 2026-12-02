@@ -33,6 +33,8 @@ export const config = {
   cookieSecure: env.COOKIE_SECURE === 'true',
   authMode: env.AUTH_MODE || 'uhid',
   loginRateLimit: Number(env.LOGIN_RATE_LIMIT || 20), // sign-in attempts per IP per 10 minutes
+  // The /monitor page for IT (src/routes/monitor.js). No password = no monitor page.
+  monitor: { password: env.MONITOR_PASSWORD || '' },
   mongoUri: env.MONGO_URI || '',
   // Alerts to IT about the sync worker (src/alerts.js, src/sync/monitor.js). The monitor runs in the API
   // when pages read the copy, or when SYNC_MONITOR=on; SYNC_MONITOR=off switches it off.

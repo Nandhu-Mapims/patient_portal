@@ -94,6 +94,18 @@ test('evaluateHealth: stopped worker, failing or stale scans, a queue that does 
   assert.equal(JSON.stringify(evaluateHealth({ heartbeat: null, queue: 0 }, now)).includes('patId'), false);
 });
 
+test('evaluateHealth: HIS switched off on the monitor page is a pause, not a failure', async () => {
+  const { evaluateHealth } = await import('../src/sync/health.js');
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const ago = (ms) => new Date(now - ms);
+  const paused = { at: ago(5000), lastScanOkAt: ago(3 * 3600 * 1000), scanFailures: 0, hisDisconnected: true };
+  assert.deepEqual(evaluateHealth({ heartbeat: paused, queue: 0 }, now).problems, []);
+  // A stopped worker is still a problem while paused.
+  assert.deepEqual(evaluateHealth({ heartbeat: { ...paused, at: ago(3600 * 1000) }, queue: 0 }, now).problems.map((p) => p.code), ['WORKER_STOPPED']);
+  // Connected again with an old scan: reported as before.
+  assert.deepEqual(evaluateHealth({ heartbeat: { ...paused, hisDisconnected: false }, queue: 0 }, now).problems.map((p) => p.code), ['SCAN_STALE']);
+});
+
 test('alertsFor: alert when a problem starts, remind while it lasts, tell when it clears', async () => {
   const { alertsFor } = await import('../src/sync/monitor.js');
   const p = { code: 'WORKER_STOPPED', text: 'stopped' };

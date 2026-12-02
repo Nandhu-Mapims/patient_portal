@@ -28,7 +28,8 @@ export function evaluateHealth(snap, now = Date.now(), t = THRESHOLDS) {
   if (!snap.heartbeat) problems.push({ code: 'WORKER_NEVER_STARTED', text: 'The sync worker has never run.' });
   else if (age(snap.heartbeat.at) > t.heartbeatMs) {
     problems.push({ code: 'WORKER_STOPPED', text: `The sync worker has not reported for ${Math.round(age(snap.heartbeat.at) / 60000)} min.` });
-  } else {
+  } else if (!snap.heartbeat.hisDisconnected) {
+    // While HIS is switched off on the monitor page the worker pauses on purpose: no scan problems.
     if (age(snap.heartbeat.lastScanOkAt) > t.scanMs) {
       problems.push({ code: 'SCAN_STALE', text: `No successful change scan for ${snap.heartbeat.lastScanOkAt ? Math.round(age(snap.heartbeat.lastScanOkAt) / 60000) + ' min' : 'since the worker started'}.` });
     }
@@ -53,7 +54,7 @@ export async function syncHealth(memory = {}) {
   const result = evaluateHealth({ heartbeat, queue, largeQueueSince: memory.largeQueueSince });
   return {
     ...result,
-    worker: heartbeat ? { at: heartbeat.at, lastScanOkAt: heartbeat.lastScanOkAt ?? null, scanFailures: heartbeat.scanFailures || 0, refreshing: Boolean(heartbeat.refreshing) } : null,
+    worker: heartbeat ? { at: heartbeat.at, lastScanOkAt: heartbeat.lastScanOkAt ?? null, scanFailures: heartbeat.scanFailures || 0, refreshing: Boolean(heartbeat.refreshing), hisDisconnected: Boolean(heartbeat.hisDisconnected) } : null,
     queue,
   };
 }

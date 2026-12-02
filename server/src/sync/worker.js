@@ -4,6 +4,7 @@ import { MODULES, syncPatient, syncModule, backfill, maxPatId } from './jobs.js'
 import { scanNewRows, scanOpenItems, toEntries, settleHits, recentPatientsScope } from './changes.js';
 import { enqueue, takeNext, modulesFor, markSynced, PRIORITY, queueStats } from './queue.js';
 import { recordHeartbeat } from './health.js';
+import { hisConnected } from '../control.js';
 
 // The sync worker (docs/data-store-plan.md, section 6): one long-running process that keeps the copy current.
 //   every 10 minutes   new rows in HIS (by identity key) and open items in the copy -> queue
@@ -137,15 +138,26 @@ async function refreshTick(state, log) {
 export async function runWorker({ log = console.log, shouldStop = () => false } = {}) {
   const state = { refreshing: false, stopping: false };
   // For the health check (sync/health.js): scan results and the heartbeat written every tick.
-  const health = { startedAt: new Date(), lastScanOkAt: null, scanFailures: 0, lastError: null };
+  const health = { startedAt: new Date(), lastScanOkAt: null, lastScanMs: null, scanFailures: 0, lastError: null, lastCopyAt: null, lastCopyCount: 0, hisDisconnected: false };
   let lastScan = 0;
   log(`[worker] started: scan every ${SCAN_MS / 60000} min, weekly refresh day ${config.sync.refreshDay} ${config.sync.refreshStart}-${config.sync.refreshEnd}`);
   while (!shouldStop()) {
+    // HIS switched off on the monitor page: no HIS queries at all (no scans, re-copies or refresh) until it is
+    // switched on again; the next scan then catches up on everything since the last good one.
+    const off = !(await hisConnected());
+    if (off !== health.hisDisconnected) log(off ? '[worker] HIS disconnected on the monitor page: paused' : '[worker] HIS connected again: resuming');
+    health.hisDisconnected = off;
+    if (off) {
+      await recordHeartbeat({ ...health, refreshing: state.refreshing, pid: process.pid })
+        .catch((err) => log(`[worker] heartbeat not saved: ${err.message}`));
+      await sleep(TICK_MS);
+      continue;
+    }
     if (Date.now() - lastScan >= SCAN_MS) {
       lastScan = Date.now();
       try {
         await scanOnce(log);
-        Object.assign(health, { lastScanOkAt: new Date(), scanFailures: 0, lastError: null });
+        Object.assign(health, { lastScanOkAt: new Date(), lastScanMs: Date.now() - lastScan, scanFailures: 0, lastError: null });
       } catch (err) {
         health.scanFailures += 1;
         health.lastError = String(err.message).slice(0, 200);
@@ -156,6 +168,7 @@ export async function runWorker({ log = console.log, shouldStop = () => false } 
       const t0 = Date.now();
       const copied = await drainOnce({ max: 50, log });
       if (copied) {
+        Object.assign(health, { lastCopyAt: new Date(), lastCopyCount: copied });
         const q = await queueStats();
         log(`[worker] re-copied ${copied} patients in ${((Date.now() - t0) / 1000).toFixed(1)} s; ${q.waiting} waiting (${q.signin} sign-in)`);
       }

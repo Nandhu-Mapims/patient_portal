@@ -8,6 +8,7 @@ import { authRouter } from './routes/auth.js';
 import { patientRouter } from './routes/patient.js';
 import { requestId, noStore, notFound, errorHandler } from './middleware/requestContext.js';
 import { syncHealthHandler } from './sync/healthRoute.js';
+import { monitorRouter } from './routes/monitor.js';
 
 export function createApp() {
   const app = express();
@@ -26,6 +27,7 @@ export function createApp() {
   // The React app is served from the same origin, so no CORS is enabled.
   app.use('/api/v1/auth', noStore, authRouter);
   app.use('/api/v1/me', noStore, patientRouter);
+  app.use('/api/monitor', noStore, monitorRouter);
   app.use('/api', notFound);
 
   // Production: serve the built React app.

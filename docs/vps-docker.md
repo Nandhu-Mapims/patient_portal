@@ -145,6 +145,23 @@ To go back: `DATA_SOURCE=live` and the same command.
 - **Weekly full refresh:** Sunday 22:00 to 06:00, by itself. It reads every patient again.
 - **Alerts:** set `SYNC_ALERT_WEBHOOK_URL` in `server/.env` (see `docs/vps-runbook.md`, step 8).
 
+## Monitor page
+
+`/monitor` (through the tunnel: http://localhost:1005/monitor) shows when the copy last synced with HIS, the queue,
+the weekly refresh, record counts and disk use, and has the **HIS switch**. Switched off, no part of the portal
+queries HIS: pages show only the copy, the worker pauses (no alerts), and the current admission shows as unavailable.
+Switched on, the worker catches up. It is for IT only and has its own password:
+
+```bash
+printf '
+MONITOR_PASSWORD=%s
+' "$(openssl rand -base64 18 | tr -d '/+=')" >> server/.env
+grep ^MONITOR_PASSWORD server/.env      # note it down, then:
+docker compose up -d --force-recreate api
+```
+
+Without `MONITOR_PASSWORD` the page and its API do not exist. Changing it signs everyone out of the monitor.
+
 ## If something is wrong
 
 | What you see | What to do |

@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth.jsx';
@@ -23,6 +23,10 @@ import Privacy from './pages/Privacy.jsx';
 import AIInsights from './pages/AIInsights.jsx';
 import Timeline from './pages/Timeline.jsx';
 import '@fontsource-variable/inter';
+
+// The IT monitor page has its own sign-in and nothing to do with the patient app; loaded only when opened.
+const Monitor = lazy(() => import('./pages/Monitor.jsx'));
+const isMonitor = /^\/monitor\/?$/.test(window.location.pathname);
 import './styles.css';
 
 function AppRoutes() {
@@ -56,6 +60,13 @@ function AppRoutes() {
 }
 
 createRoot(document.getElementById('root')).render(
+  isMonitor ? (
+    <StrictMode>
+      <Suspense fallback={<Loading label="Loading…" />}>
+        <Monitor />
+      </Suspense>
+    </StrictMode>
+  ) : (
   <StrictMode>
     <LangProvider>
       <AuthProvider>
@@ -64,5 +75,6 @@ createRoot(document.getElementById('root')).render(
         </BrowserRouter>
       </AuthProvider>
     </LangProvider>
-  </StrictMode>,
+  </StrictMode>
+  ),
 );
