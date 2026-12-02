@@ -153,9 +153,7 @@ queries HIS: pages show only the copy, the worker pauses (no alerts), and the cu
 Switched on, the worker catches up. It is for IT only and has its own password:
 
 ```bash
-printf '
-MONITOR_PASSWORD=%s
-' "$(openssl rand -base64 18 | tr -d '/+=')" >> server/.env
+printf '\nMONITOR_PASSWORD=%s\n' "$(openssl rand -base64 18 | tr -d '/+=')" >> server/.env
 grep ^MONITOR_PASSWORD server/.env      # note it down, then:
 docker compose up -d --force-recreate api
 ```
