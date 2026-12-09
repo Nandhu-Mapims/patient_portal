@@ -51,6 +51,21 @@ export function CheckupLink(props) {
   return <ExternalLink href={HEALTH_CHECKUP_URL} {...props} />;
 }
 
+// Shown when staff opened this portal from the admin page: read-only, and whose view it is.
+function AdminViewBanner({ user, onClose }) {
+  async function close() {
+    await onClose();
+    window.close(); // the tab was opened by the admin page; if the browser keeps it open, the sign-in page shows
+  }
+  return (
+    <div className="admin-view-bar" role="status">
+      <Icon name="shield" size={18} />
+      <span><strong>Admin view, read-only</strong> · {displayName(user.name)} (UHID {user.uhid}) · opened by staff <strong>{user.adminView}</strong> · logged</span>
+      <button type="button" className="btn btn-sm" onClick={close}>Close view</button>
+    </div>
+  );
+}
+
 export default function Layout() {
   const { user, logout } = useAuth();
   const { lang, t } = useLang();
@@ -141,6 +156,7 @@ export default function Layout() {
           </div>
         </header>
 
+        {user?.adminView && <AdminViewBanner user={user} onClose={logout} />}
         <PrivacyGuard />
         <main className="main">
           <RecordsNote />

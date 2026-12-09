@@ -7,7 +7,8 @@ const auditSchema = new mongoose.Schema(
   {
     at: { type: Date, default: Date.now, index: true },
     patId: { type: Number, index: true },
-    uhid: String,
+    uhid: { type: String, index: true },
+    staff: { type: String, index: true }, // admin page: the staff username (also on a patient's pages opened in admin view)
     action: String,
     path: String,
     status: Number,
@@ -18,7 +19,8 @@ const auditSchema = new mongoose.Schema(
   },
   { versionKey: false },
 );
-const AuditEvent = mongoose.model('AuditEvent', auditSchema, 'auditEvents');
+auditSchema.index({ action: 1, at: -1 }); // dashboards: sign-ins per day
+export const AuditEvent = mongoose.model('AuditEvent', auditSchema, 'auditEvents');
 
 let mongoReady = false;
 

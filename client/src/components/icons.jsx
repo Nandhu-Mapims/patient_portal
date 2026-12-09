@@ -13,6 +13,7 @@ const PATHS = {
   flask: 'M9 3h6M10 3v6l-5.6 9.4A2 2 0 0 0 6.1 21.5h11.8a2 2 0 0 0 1.7-3.1L14 9V3M6.5 15h11',
   scan: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10',
   chevronRight: 'M9 6l6 6-6 6',
+  chevronLeft: 'M15 6l-6 6 6 6',
   chevronDown: 'M6 9l6 6 6-6',
   external: 'M7 17 17 7M8 7h9v9',
   stethoscope: 'M5 3H4v6a5 5 0 0 0 10 0V3h-1M9 14v1a6 6 0 0 0 12 0v-3M21 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0z',

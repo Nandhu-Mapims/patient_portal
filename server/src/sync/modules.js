@@ -17,6 +17,7 @@ import { vitalsByPatient, medicineGenericsByPatient, diagnosisCodesByPatient, bi
 import { addMonths, todayIst, LAB_MONTHS } from '../insights/snapshot.js';
 import { recordsOf } from '../store/docs.js';
 import { sanitizeHtml } from '../store/sanitize.js';
+import { patientExtras } from '../admin/searchFields.js';
 
 // What the sync worker copies (docs/data-store-plan.md, sections 4-5). Each module loads one scope (one
 // patient, or an iPat_id range) with the same query functions the pages use, and returns its records per
@@ -32,10 +33,8 @@ export const MODULES = {
       const rows = await listProfiles(scope);
       const map = new Map();
       for (const { dead, ...data } of rows) {
-        map.set(Number(data.patId), [{
-          _id: `pat:${data.patId}`, date: data.registeredOn, data,
-          uhid: String(data.uhid ?? '').trim(), dead: dead === true || dead === 1,
-        }]);
+        // Extra fields beside data: uhid and dead for sign-in, find for the admin page's search.
+        map.set(Number(data.patId), [{ _id: `pat:${data.patId}`, date: data.registeredOn, data, ...patientExtras(data, dead) }]);
       }
       return { patients: map };
     },

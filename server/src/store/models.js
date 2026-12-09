@@ -10,7 +10,7 @@ import mongoose from 'mongoose';
 //   hash       fingerprint of data, seq and any extra fields: unchanged records are not rewritten
 //   syncedAt   when this record was last written
 //   removedAt  set when HIS stops returning the record (cancelled, deactivated); hidden, not deleted
-// Some collections keep extra fields beside data (patients: uhid, dead; labResults: trend;
+// Some collections keep extra fields beside data (patients: uhid, dead, find; labResults: trend;
 // dischargeSummaries: html). Only the sync worker writes these collections. HIS is only ever read.
 
 const envelope = {
@@ -28,18 +28,23 @@ function recordModel(name, collection, indexes = []) {
   if (mongoose.models[name]) return mongoose.models[name];
   const schema = new mongoose.Schema(envelope, { versionKey: false, minimize: false, strict: false });
   schema.index({ patId: 1, seq: 1 });
-  for (const ix of indexes) schema.index(ix);
+  for (const ix of indexes) (Array.isArray(ix) ? schema.index(...ix) : schema.index(ix));
   return mongoose.model(name, schema, collection);
 }
 
 // collection name -> model. The names are also the keys sync modules return their records under.
 export const STORE_MODELS = {
-  patients: recordModel('StorePatient', 'patients', [{ uhid: 1 }]),
-  visits: recordModel('StoreVisit', 'visits'),
-  labTests: recordModel('StoreLabTest', 'labTests'),
+  // find.*: the admin page's search (src/admin/searchFields.js); date: registrations per day.
+  patients: recordModel('StorePatient', 'patients', [{ uhid: 1 }, { 'find.mobile': 1 }, { 'find.name': 1 }, { date: 1 }]),
+  // visitNo: the admin search by OP / IP number; date and dischargeDate: the hospital activity dashboard.
+  visits: recordModel('StoreVisit', 'visits', [
+    { 'data.visitNo': 1 }, { date: 1 },
+    [{ 'data.dischargeDate': 1 }, { partialFilterExpression: { 'data.type': 'IP' } }],
+  ]),
+  labTests: recordModel('StoreLabTest', 'labTests', [{ date: 1 }]),
   labResults: recordModel('StoreLabResult', 'labResults'),
   bloodGroups: recordModel('StoreBloodGroup', 'bloodGroups'),
-  scanOrders: recordModel('StoreScanOrder', 'scanOrders'),
+  scanOrders: recordModel('StoreScanOrder', 'scanOrders', [{ date: 1 }]),
   prescriptions: recordModel('StorePrescription', 'prescriptions'),
   freeMedicines: recordModel('StoreFreeMedicine', 'freeMedicines'),
   pharmacyBills: recordModel('StorePharmacyBill', 'pharmacyBills'),

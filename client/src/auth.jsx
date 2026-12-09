@@ -31,6 +31,24 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  // Admin view (opened from /admin): staff may open another patient into the same tab. When the tab comes
+  // back into view, make sure it still shows the patient the session is for; otherwise reload it.
+  useEffect(() => {
+    if (!user?.adminView) return undefined;
+    const recheck = async () => {
+      if (document.hidden) return;
+      try {
+        const now = await api('/auth/me');
+        if (now.uhid !== user.uhid || now.adminView !== user.adminView) window.location.reload();
+      } catch (err) {
+        if (err.status === 401) { clearApiCache(); setUser(null); }
+      }
+    };
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => { document.removeEventListener('visibilitychange', recheck); window.removeEventListener('focus', recheck); };
+  }, [user]);
+
   useEffect(() => {
     checkSession();
     setUnauthorizedHandler(() => {

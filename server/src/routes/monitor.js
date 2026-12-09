@@ -46,7 +46,7 @@ export function requireMonitor(req, res, next) {
 }
 
 // Changes must come from the page itself (JSON from the same site), never from a form on another site.
-function jsonOnly(req, res, next) {
+export function jsonOnly(req, res, next) {
   if (!req.is('application/json')) return res.status(415).json({ code: 'JSON_ONLY', message: 'Send JSON.' });
   next();
 }
@@ -80,50 +80,57 @@ monitorRouter.post('/logout', (req, res) => {
 
 const healthMemory = {};
 
+// The status the monitor page shows (also the admin page's "System health"). Times, counts and module
+// names only. Throws DATABASE_DOWN (503) when the portal database is not reachable.
+export async function systemStatus() {
+  if (mongoose.connection.readyState !== 1) {
+    throw Object.assign(new Error('The portal database is not reachable.'), { status: 503, code: 'DATABASE_DOWN' });
+  }
+  const [his, health, heartbeat, queue, states, counts, db] = await Promise.all([
+    hisSwitch({ fresh: true }),
+    syncHealth(healthMemory),
+    SyncState.findById('worker:heartbeat').lean(),
+    queueStats(),
+    SyncState.find({ _id: { $regex: /^(backfill:|refresh:cycle$|changes:watermarks$)/ } }).lean(),
+    Promise.all(Object.entries(STORE_MODELS).map(async ([name, m]) => [name, await m.estimatedDocumentCount()])),
+    mongoose.connection.db.stats(),
+  ]);
+  const byId = Object.fromEntries(states.map((s) => [s._id, s]));
+  const refresh = byId['refresh:cycle'];
+  return {
+    now: new Date(),
+    his,
+    ok: health.ok,
+    problems: health.problems,
+    worker: heartbeat && {
+      at: heartbeat.at, startedAt: heartbeat.startedAt ?? null, lastScanOkAt: heartbeat.lastScanOkAt ?? null,
+      lastScanMs: heartbeat.lastScanMs ?? null, scanFailures: heartbeat.scanFailures || 0, lastError: heartbeat.lastError ?? null,
+      lastCopyAt: heartbeat.lastCopyAt ?? null, lastCopyCount: heartbeat.lastCopyCount || 0,
+      refreshing: Boolean(heartbeat.refreshing), paused: Boolean(heartbeat.hisDisconnected),
+    },
+    queue,
+    watermarksAt: byId['changes:watermarks']?.updatedAt ?? null,
+    refresh: {
+      day: config.sync.refreshDay, start: config.sync.refreshStart, end: config.sync.refreshEnd,
+      cycle: refresh?.cycle ?? null, done: refresh?.done?.length ?? 0, of: Object.keys(MODULES).length,
+      startedAt: refresh?.startedAt ?? null, finishedAt: refresh?.finishedAt ?? null,
+    },
+    backfills: states.filter((s) => s._id.startsWith('backfill:')).map((s) => ({
+      module: s._id.slice('backfill:'.length), done: Boolean(s.done), next: s.nextPatId ?? null, to: s.toPatId ?? null,
+      finishedAt: s.finishedAt ?? null, lastError: s.lastError ?? null,
+    })),
+    dataSource: config.dataSource,
+    collections: Object.fromEntries(counts),
+    storage: { dataBytes: db.dataSize, storageBytes: db.storageSize, indexBytes: db.indexSize },
+    api: { startedAt: new Date(Date.now() - process.uptime() * 1000) },
+  };
+}
+
 monitorRouter.get('/status', requireMonitor, async (req, res, next) => {
   try {
-    if (mongoose.connection.readyState !== 1) {
-      return res.status(503).json({ code: 'DATABASE_DOWN', message: 'The portal database is not reachable.' });
-    }
-    const [his, health, heartbeat, queue, states, counts, db] = await Promise.all([
-      hisSwitch({ fresh: true }),
-      syncHealth(healthMemory),
-      SyncState.findById('worker:heartbeat').lean(),
-      queueStats(),
-      SyncState.find({ _id: { $regex: /^(backfill:|refresh:cycle$|changes:watermarks$)/ } }).lean(),
-      Promise.all(Object.entries(STORE_MODELS).map(async ([name, m]) => [name, await m.estimatedDocumentCount()])),
-      mongoose.connection.db.stats(),
-    ]);
-    const byId = Object.fromEntries(states.map((s) => [s._id, s]));
-    const refresh = byId['refresh:cycle'];
-    res.json({
-      now: new Date(),
-      his,
-      ok: health.ok,
-      problems: health.problems,
-      worker: heartbeat && {
-        at: heartbeat.at, startedAt: heartbeat.startedAt ?? null, lastScanOkAt: heartbeat.lastScanOkAt ?? null,
-        lastScanMs: heartbeat.lastScanMs ?? null, scanFailures: heartbeat.scanFailures || 0, lastError: heartbeat.lastError ?? null,
-        lastCopyAt: heartbeat.lastCopyAt ?? null, lastCopyCount: heartbeat.lastCopyCount || 0,
-        refreshing: Boolean(heartbeat.refreshing), paused: Boolean(heartbeat.hisDisconnected),
-      },
-      queue,
-      watermarksAt: byId['changes:watermarks']?.updatedAt ?? null,
-      refresh: {
-        day: config.sync.refreshDay, start: config.sync.refreshStart, end: config.sync.refreshEnd,
-        cycle: refresh?.cycle ?? null, done: refresh?.done?.length ?? 0, of: Object.keys(MODULES).length,
-        startedAt: refresh?.startedAt ?? null, finishedAt: refresh?.finishedAt ?? null,
-      },
-      backfills: states.filter((s) => s._id.startsWith('backfill:')).map((s) => ({
-        module: s._id.slice('backfill:'.length), done: Boolean(s.done), next: s.nextPatId ?? null, to: s.toPatId ?? null,
-        finishedAt: s.finishedAt ?? null, lastError: s.lastError ?? null,
-      })),
-      dataSource: config.dataSource,
-      collections: Object.fromEntries(counts),
-      storage: { dataBytes: db.dataSize, storageBytes: db.storageSize, indexBytes: db.indexSize },
-      api: { startedAt: new Date(Date.now() - process.uptime() * 1000) },
-    });
+    res.json(await systemStatus());
   } catch (err) {
+    if (err.code === 'DATABASE_DOWN') return res.status(503).json({ code: err.code, message: err.message });
     next(err);
   }
 });

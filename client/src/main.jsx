@@ -24,9 +24,12 @@ import AIInsights from './pages/AIInsights.jsx';
 import Timeline from './pages/Timeline.jsx';
 import '@fontsource-variable/inter';
 
-// The IT monitor page has its own sign-in and nothing to do with the patient app; loaded only when opened.
+// The IT monitor and the admin page have their own sign-in and nothing to do with the patient app; each is
+// loaded only when opened. The address works in any letter case (/Admin, /MONITOR).
 const Monitor = lazy(() => import('./pages/Monitor.jsx'));
-const isMonitor = /^\/monitor\/?$/.test(window.location.pathname);
+const Admin = lazy(() => import('./pages/Admin.jsx'));
+const STAFF_PAGES = { monitor: Monitor, admin: Admin };
+const StaffPage = STAFF_PAGES[/^\/(monitor|admin)\/?$/i.exec(window.location.pathname)?.[1]?.toLowerCase()];
 import './styles.css';
 
 function AppRoutes() {
@@ -60,10 +63,10 @@ function AppRoutes() {
 }
 
 createRoot(document.getElementById('root')).render(
-  isMonitor ? (
+  StaffPage ? (
     <StrictMode>
       <Suspense fallback={<Loading label="Loading…" />}>
-        <Monitor />
+        <StaffPage />
       </Suspense>
     </StrictMode>
   ) : (

@@ -58,5 +58,8 @@ authRouter.post('/logout', (req, res) => {
 });
 
 authRouter.get('/me', requireAuth, (req, res) => {
-  res.json({ uhid: req.patient.uhid, name: req.patient.name, since: req.patient.since, authMode: config.authMode });
+  res.json({
+    uhid: req.patient.uhid, name: req.patient.name, since: req.patient.since, authMode: config.authMode,
+    ...(req.patient.adminView ? { adminView: req.patient.adminView } : {}),
+  });
 });

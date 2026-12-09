@@ -6,9 +6,11 @@ export const COOKIE_NAME = 'aph_session';
 // `since` is the previous sign-in time as an IST string (or null): fixed for the whole session, so
 // "new since your last visit" stays the same while the patient browses.
 // `signedInAt` (seconds) is the original sign-in time: renewals keep it, so the absolute limit holds.
+// `patient.adminView` (a staff username) marks a read-only view opened from the admin page (src/routes/admin.js):
+// the same pages as the patient sees, nothing can be changed, and it ends after ADMIN_VIEW_MINUTES.
 export function issueSession(res, patient, since = null, signedInAt = Math.floor(Date.now() / 1000)) {
   const token = jwt.sign(
-    { sub: String(patient.patId), uhid: patient.uhid, name: patient.name, since, sat: signedInAt },
+    { sub: String(patient.patId), uhid: patient.uhid, name: patient.name, since, sat: signedInAt, ...(patient.adminView ? { adm: patient.adminView } : {}) },
     config.jwtSecret,
     { expiresIn: `${config.sessionMinutes}m` },
   );
@@ -36,12 +38,17 @@ export function requireAuth(req, res, next) {
     if (!Number.isSafeInteger(patId)) throw new Error('bad subject');
     const now = Math.floor(Date.now() / 1000);
     const signedInAt = claims.sat || claims.iat;
-    if (now - signedInAt > config.sessionMaxHours * 3600) throw new Error('absolute limit reached');
-    req.patient = { patId, uhid: claims.uhid, name: claims.name, since: claims.since || null };
+    const maxSeconds = claims.adm ? config.adminViewMinutes * 60 : config.sessionMaxHours * 3600;
+    if (now - signedInAt > maxSeconds) throw new Error('absolute limit reached');
+    req.patient = { patId, uhid: claims.uhid, name: claims.name, since: claims.since || null, adminView: claims.adm || null };
     // Sliding session: renew once half the idle time has passed, so a patient who keeps using the
     // portal (or refreshes the page) stays signed in; only inactivity or the absolute limit ends it.
     if (now - claims.iat > (config.sessionMinutes * 60) / 2) {
-      issueSession(res, { patId, uhid: claims.uhid, name: claims.name }, claims.since || null, signedInAt);
+      issueSession(res, { patId, uhid: claims.uhid, name: claims.name, adminView: claims.adm }, claims.since || null, signedInAt);
+    }
+    // Admin view: look, never change (no consent, no AI analysis, nothing else a patient can do).
+    if (claims.adm && req.method !== 'GET' && req.method !== 'HEAD') {
+      return res.status(403).json({ code: 'ADMIN_VIEW', message: 'This is a read-only admin view. Nothing can be changed here.' });
     }
     next();
   } catch {

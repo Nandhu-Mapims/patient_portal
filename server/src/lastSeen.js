@@ -10,7 +10,13 @@ const lastSeenSchema = new mongoose.Schema(
   },
   { versionKey: false },
 );
-const LastSeen = mongoose.model('LastSeen', lastSeenSchema, 'patientLastSeen');
+export const LastSeen = mongoose.model('LastSeen', lastSeenSchema, 'patientLastSeen');
+
+// The last sign-in without recording a new one (admin page; the read-only admin view).
+export async function lastSignIn(patId) {
+  if (!isAuditStoreReady()) return null;
+  return (await LastSeen.findOne({ patId: Number(patId) }, { lastSignInAt: 1 }).lean())?.lastSignInAt ?? null;
+}
 
 // Records this sign-in and returns the previous one (a Date), or null for a first sign-in or when the
 // store is unavailable (the portal then simply shows no "new" markers).

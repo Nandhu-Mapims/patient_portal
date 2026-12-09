@@ -10,6 +10,7 @@
     "try": "node --env-file-if-exists=.env scripts/try-queries.js",
     "sync": "node --env-file-if-exists=.env src/sync/cli.js",
     "compare": "node --env-file-if-exists=.env src/sync/compare.js",
+    "admin": "node --env-file-if-exists=.env src/admin/cli.js",
     "test": "node --import ./test/setup.js --test test/*.test.js"
   },
   "dependencies": {

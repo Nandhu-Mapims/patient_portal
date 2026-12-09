@@ -35,8 +35,9 @@ export function audit(action) {
     res.on('finish', () => {
       recordAudit({
         at: new Date(),
-        patId: req.patient?.patId,
-        uhid: req.patient?.uhid,
+        patId: req.patient?.patId ?? req.auditPatient?.patId,
+        uhid: req.patient?.uhid ?? req.auditPatient?.uhid,
+        staff: req.staff?.username ?? req.patient?.adminView ?? undefined,
         action,
         path: req.originalUrl,
         status: res.statusCode,
