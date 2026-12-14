@@ -13,7 +13,7 @@ import {
   AdminUser, ROLES, activeSuperCount, changeOwnPassword, checkLogin, createUser, publicUser, resetPassword,
 } from '../admin/users.js';
 import { patientForView, patientPhoto, patientSummary, searchPatients, SEARCH_BY } from '../admin/search.js';
-import { AUDIT_KINDS, auditLog, checkDays, hospitalActivity, portalUsage } from '../admin/dashboards.js';
+import { AUDIT_KINDS, auditLog, hospitalActivity, portalUsage } from '../admin/dashboards.js';
 
 // The /admin page for hospital administration: dashboards, patient search, the patient summary and a read-only
 // view of a patient's portal. Every staff member has their own account (src/admin/users.js); every search and
@@ -168,8 +168,8 @@ adminRouter.post('/patients/:patId/view', jsonOnly, audit('admin.viewAsPatient')
 }));
 
 // ---- dashboards ----
-adminRouter.get('/dashboard/usage', handle((req) => portalUsage(checkDays(req.query.days))));
-adminRouter.get('/dashboard/activity', handle((req) => hospitalActivity(checkDays(req.query.days))));
+adminRouter.get('/dashboard/usage', handle((req) => portalUsage(req.query.period ?? req.query.days)));
+adminRouter.get('/dashboard/activity', handle((req) => hospitalActivity(req.query.period ?? req.query.days)));
 adminRouter.get('/dashboard/health', handle(() => systemStatus()));
 
 // ---- super admin: the audit log and staff accounts ----

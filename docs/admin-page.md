@@ -4,14 +4,15 @@ For hospital administration. Opened at `/admin` on the portal's address (any let
 
 | Section       | Who             | What it shows                                                                                       |
 | ------------- | --------------- | --------------------------------------------------------------------------------------------------- |
-| Overview      | all staff       | Hospital activity per day (OP visits, emergency, admissions, discharges, registrations, lab, scans, busiest departments) and portal use (sign-ins, active patients, pages viewed) |
+| Overview      | all staff       | Hospital activity live from HIS, for today or yesterday per hour or the last 7–90 days per day (OP visits, emergency, admissions, discharges, registrations, lab, scans, busiest departments) and portal use (sign-ins, active patients, pages viewed) |
 | Patients      | all staff       | Search by UHID, mobile number, name or OP / IP number; the patient summary; the patient's portal, read-only |
 | System health | all staff       | The same status as `/monitor`, without the HIS switch                                               |
 | Audit log     | super admins    | Who did what: staff actions under their username, patient sign-ins and page views, monitor actions |
 | Staff         | super admins    | Add accounts, reset passwords, disable accounts, change roles                                      |
 
-Everything is read from the portal's copy of HIS (at most about 10 minutes behind). The admin page never queries HIS,
-so it keeps working when HIS is slow or switched off on `/monitor`.
+Patient search and the patient summary read the portal's copy of HIS (at most about 10 minutes behind). The
+Overview's hospital numbers are counted live from HIS (counts only, see below) and fall back to the copy when HIS
+is slow or switched off on `/monitor`, so the page keeps working either way.
 
 ## Accounts
 
@@ -75,6 +76,27 @@ Run from the portal folder on the VPS (the one with `docker-compose.prod.yml`).
    ```
 
 Other commands, same way: `reset <username>`, `disable <username>`, `enable <username>`, `list`.
+
+**Check the Overview numbers against HIS** (counts only; one small HIS query at a time):
+
+```bash
+docker compose exec worker node --env-file=/run/portal.env src/admin/cli.js check-numbers --days 7
+```
+
+It prints each day's OP visits (new, emergency), admissions, discharges, registrations, lab tests and scans as the
+portal's copy holds them, next to the same count taken from HIS, and says `ok` or by how much they differ (this checks
+the copy, which patient search and the fallback use).
+Today can differ by what changed since the last 10-minute sync; earlier days should all be `ok`.
+
+Where the Overview's hospital numbers come from: live from HIS while it is connected (small count queries, one at a
+time, read with `nolock` so they never wait for or hold up HIS's own work; kept for a minute for Today, five
+minutes otherwise). If HIS is switched off on /monitor or does not answer, the page counts from the portal's copy
+instead and says so. Today and Yesterday are shown per hour and compared with the same day last week (Today: up
+to the same time of day); 7 to 90 days per day, compared with the days just before.
+
+What the counts mean: emergency is OP visits to the Emergency department (HIS never sets its emergency flags); lab
+tests and scans leave out cancelled ones; "in hospital now" is stays admitted in the last 60 days and not yet
+discharged (HIS also has about 100 older stays that were never closed; the page says how many and leaves them out).
 
 The page is reached through the same address as the portal, so the address restriction on the portal applies to it
 as well.

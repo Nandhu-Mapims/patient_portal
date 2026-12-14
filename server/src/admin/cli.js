@@ -12,6 +12,8 @@ import { patientExtras } from './searchFields.js';
 //   npm run admin -- list
 //   npm run admin -- fill-search [--batch 1000]   search keys (mobile, name words) for patients copied before
 //                                                 the admin page existed; safe to stop and run again
+//   npm run admin -- check-numbers [--days 7]     the admin page's hospital counts against HIS, per day
+//                                                 (counts only; read-only; one HIS query at a time)
 // The first account must be made here with --super; after that, super admins add people on the page.
 
 function parseArgs(argv) {
@@ -61,7 +63,7 @@ async function main() {
   const { pos, opt } = parseArgs(process.argv.slice(2));
   const [cmd, username] = pos;
   if (!cmd) {
-    console.log('Usage: npm run admin -- <add|reset|disable|enable|list|fill-search> ...  (see src/admin/cli.js)');
+    console.log('Usage: npm run admin -- <add|reset|disable|enable|list|fill-search|check-numbers> ...  (see src/admin/cli.js)');
     return;
   }
   if (!config.mongoUri) throw new Error('MONGO_URI is not set');
@@ -88,6 +90,9 @@ async function main() {
       for (const u of (await AdminUser.find().sort({ username: 1 }).lean()).map(publicUser)) {
         console.log(`${u.username.padEnd(20)} ${u.role.padEnd(6)} ${u.disabled ? 'disabled' : 'active  '} last sign-in ${u.lastLoginAt?.toISOString?.() ?? 'never'}`);
       }
+    } else if (cmd === 'check-numbers') {
+      const { checkNumbers } = await import('./checkNumbers.js');
+      if (await checkNumbers(Math.min(31, Math.max(1, Number(opt.days) || 7)))) process.exitCode = 2;
     } else if (cmd === 'fill-search') {
       await fillSearch(Math.min(5000, Math.max(100, Number(opt.batch) || 1000)));
     } else {

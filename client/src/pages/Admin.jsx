@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icons.jsx';
+import { C, CountUp, Delta, Ranked, Sparkline, TimeChart, WeekdayChart, hourSpan, num } from './adminCharts.jsx';
 
 // /admin: for hospital administration. Dashboards, patient search, the patient summary and a read-only view
 // of a patient's portal. Each staff member signs in with their own account; every search and every patient
@@ -26,7 +27,6 @@ async function call(path, { method = 'GET', body } = {}) {
 // ---- formatting (India time) ----
 const IST = 'Asia/Kolkata';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN'));
 const dateTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: IST, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : '—');
 // HIS dates are India local time without a zone ('2026-11-04T15:20:00'): read the parts as written.
 function hisDate(s, withTime = false) {
@@ -37,7 +37,6 @@ function hisDate(s, withTime = false) {
   const h = Number(m[4]);
   return `${day}, ${((h + 11) % 12) + 1}:${m[5]} ${h < 12 ? 'am' : 'pm'}`;
 }
-const shortDay = (d) => { const [, mo, da] = d.split('-'); return `${Number(da)} ${MONTHS[Number(mo) - 1]}`; };
 function span(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
@@ -118,155 +117,195 @@ function useLoad(path) {
   return { data, error, loading, reload: load };
 }
 
-// Bars per day, one measure per chart. Hover (or focus) a day for its number; the numbers are also in a table.
-function DayBars({ title, days, values, tone = 'brand', unit = '' }) {
-  const [hover, setHover] = useState(null);
-  const max = Math.max(1, ...values);
-  const W = 640;
-  const H = 150;
-  const top = 18;
-  const bottom = 22;
-  const n = values.length;
-  const slot = W / n;
-  const bar = Math.max(2, Math.min(28, slot - 2));
-  const y = (v) => top + (H - top - bottom) * (1 - v / max);
-  const labelEvery = Math.ceil(n / 8);
-  const shown = hover ?? n - 1;
-  return (
-    <figure className="adm-chart">
-      <figcaption>
-        <span>{title}</span>
-        <span className="adm-chart-read"><strong>{num(values[shown])}</strong>{unit} · {shortDay(days[shown])}{hover == null ? ' (today)' : ''}</span>
-      </figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}, last ${n} days, highest ${num(max)}`} onMouseLeave={() => setHover(null)}>
-        <line x1="0" x2={W} y1={y(max)} y2={y(max)} className="adm-grid" />
-        <line x1="0" x2={W} y1={H - bottom} y2={H - bottom} className="adm-axis" />
-        <text x="2" y={y(max) - 5} className="adm-tick">{num(max)}</text>
-        {values.map((v, i) => {
-          const x = i * slot + (slot - bar) / 2;
-          const h = Math.max(v > 0 ? 2 : 0, H - bottom - y(v));
-          const r = Math.min(4, bar / 2, h);
-          const yy = H - bottom - h;
-          return (
-            <g key={days[i]} onMouseEnter={() => setHover(i)}>
-              <rect x={i * slot} y="0" width={slot} height={H} fill="transparent" />
-              {h > 0 && (
-                <path className={`adm-bar tone-${tone} ${hover === i ? 'is-hover' : ''}`}
-                  d={`M${x},${H - bottom} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bar - r} Q${x + bar},${yy} ${x + bar},${yy + r} V${H - bottom} Z`} />
-              )}
-              {(i % labelEvery === 0 || i === n - 1) && n - 1 - i >= (i === n - 1 ? 0 : labelEvery / 2) && (
-                <text x={i * slot + slot / 2} y={H - 6} textAnchor="middle" className="adm-tick">{shortDay(days[i])}</text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      <details className="adm-table-view">
-        <summary>Show the numbers</summary>
-        <table>
-          <tbody>
-            {days.map((d, i) => <tr key={d}><th scope="row">{shortDay(d)}</th><td>{num(values[i])}</td></tr>).reverse()}
-          </tbody>
-        </table>
-      </details>
-    </figure>
-  );
-}
+const PERIOD_CHOICES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days'], ['90', '90 days']];
 
-// Horizontal bars for a ranked list (departments, pages).
-function Ranked({ rows }) {
-  const max = Math.max(1, ...rows.map((r) => r.n));
-  return (
-    <ol className="adm-ranked">
-      {rows.map((r) => (
-        <li key={r.label}>
-          <span className="adm-ranked-label">{r.label}</span>
-          <span className="adm-ranked-track"><span style={{ width: `${(r.n / max) * 100}%` }} /></span>
-          <span className="adm-ranked-n">{num(r.n)}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function DaysPicker({ days, setDays }) {
+function PeriodPicker({ period, setPeriod }) {
   return (
     <div className="adm-seg" role="group" aria-label="Period">
-      {[7, 14, 30, 90].map((d) => (
-        <button key={d} type="button" className={d === days ? 'on' : ''} aria-pressed={d === days} onClick={() => setDays(d)}>{d} days</button>
+      {PERIOD_CHOICES.map(([p, label]) => (
+        <button key={p} type="button" className={p === period ? 'on' : ''} aria-pressed={p === period} onClick={() => setPeriod(p)}>{label}</button>
       ))}
     </div>
   );
 }
 
-// ---- Overview: portal usage and hospital activity ----
+// A headline number for the period: counts up, compares with the period it is set against, shows its trend.
+function Kpi({ icon, label, value, previous, vs, series, color, sub, hero = false }) {
+  return (
+    <div className={`adm-kpi ${hero ? 'is-hero' : ''}`} style={{ '--c': color }}>
+      <div className="adm-kpi-label"><span className="adm-kpi-icon"><Icon name={icon} size={15} /></span>{label}</div>
+      <div className="adm-kpi-main">
+        <div className="adm-kpi-value"><CountUp value={value} /></div>
+        {series && <Sparkline values={series} color={color} />}
+      </div>
+      {previous !== undefined && <Delta now={value} before={previous} vs={vs} />}
+      {sub && <div className="adm-kpi-sub">{sub}</div>}
+    </div>
+  );
+}
+
+const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '0%');
+const timeOf = (d) => (d ? new Date(d).toLocaleTimeString('en-IN', { timeZone: IST, hour: 'numeric', minute: '2-digit', hour12: true }) : '');
+// The hour with the most, as '11 am to 12 pm' (none when everything is 0).
+function busiest(values, buckets) {
+  const max = Math.max(0, ...values);
+  return max > 0 ? hourSpan(buckets[values.indexOf(max)]) : null;
+}
+
+function useEvery(ms, fn, active) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const t = setInterval(() => { if (!document.hidden) fn(); }, ms);
+    return () => clearInterval(t);
+  }, [ms, fn, active]);
+}
+
+// ---- Overview: hospital activity and portal usage ----
 function Overview() {
-  const [days, setDays] = useState(14);
-  const usage = useLoad(`/dashboard/usage?days=${days}`);
-  const act = useLoad(`/dashboard/activity?days=${days}`);
-  const u = usage.data;
-  const a = act.data;
+  const [period, setPeriod] = useState('today');
+  const usage = useLoad(`/dashboard/usage?period=${period}`);
+  const act = useLoad(`/dashboard/activity?period=${period}`);
+  // Today keeps itself current: counted again every minute while the page is open and in view.
+  useEvery(60000, act.reload, period === 'today');
+  useEvery(60000, usage.reload, period === 'today');
+  const u = usage.data?.period === period ? usage.data : null;
+  const a = act.data?.period === period ? act.data : null;
+  const hours = a?.by === 'hour';
+  const n = a?.buckets?.length ?? 1;
+  const perDay = (total) => num(total / n);
+  const per = hours ? 'hour' : 'day';
+  // Charts are keyed by the period and its first bucket, so they draw in again when it changes.
+  const k = `${period}-${a?.buckets?.[0] ?? ''}`;
+  const sub = (today, dayText, hourText) => (hours ? hourText : `Today ${num(today)} · ${dayText}`);
+  const peak = (key) => { const h = a && busiest(a.series[key], a.buckets); return h ? `busiest ${h}` : 'none yet'; };
+
+  let lead = '';
+  if (a) {
+    if (period === 'today') lead = `Today so far, compared with the ${a.compare}.`;
+    else if (period === 'yesterday') lead = `Yesterday, compared with ${a.compare}.`;
+    else lead = `The last ${n} days, compared with the ${a.compare}.`;
+  }
   return (
     <>
       <div className="adm-section-head">
-        <div><h1>Overview</h1><p className="mon-faint">Counts per day, India time. Hospital figures come from the portal's copy of HIS (at most about 10 minutes behind).</p></div>
-        <DaysPicker days={days} setDays={setDays} />
+        <div>
+          <h1>Overview</h1>
+          <p className="mon-faint">{lead} India time.{period === 'today' ? ' Updates every minute.' : ''}</p>
+        </div>
+        <PeriodPicker period={period} setPeriod={setPeriod} />
       </div>
 
-      <h2 className="adm-h2">Hospital activity</h2>
+      <div className="adm-h2-row">
+        <h2 className="adm-h2">Hospital activity</h2>
+        {a && (a.source === 'his'
+          ? <span className="adm-source is-live"><span className="adm-live-dot" aria-hidden="true" />Live from HIS · counted at {timeOf(a.at)}</span>
+          : <span className="adm-source">From the portal's copy of HIS{a.sourceNote ? ` (${a.sourceNote})` : ''} · counted at {timeOf(a.at)}</span>)}
+      </div>
       <ErrorLine error={act.error} />
-      {!a && act.loading && <Spinner label="Counting hospital activity…" />}
+      {!a && act.loading && <SkeletonTiles />}
       {a && (
-        <>
-          <div className="mon-tiles adm-tiles-4">
-            <Tile icon="stethoscope" label="OP visits today" value={num(a.today.opVisits)} sub={`${num(a.today.emergency)} emergency · ${num(a.totals.opVisits)} in ${days} days`} />
-            <Tile icon="bed" label="Admissions today" value={num(a.today.admissions)} sub={`${num(a.today.discharges)} discharged today`} />
-            <Tile icon="bed" label="In hospital now" value={num(a.inHospital)} sub="admitted, not yet discharged" />
-            <Tile icon="user" label="New registrations today" value={num(a.today.registrations)} sub={`${num(a.totals.registrations)} in ${days} days`} />
-            <Tile icon="flask" label="Lab tests today" value={num(a.today.labTests)} sub={`${num(a.totals.labTests)} in ${days} days`} />
-            <Tile icon="scan" label="Scans today" value={num(a.today.scans)} sub={`${num(a.totals.scans)} in ${days} days`} />
+        <div className={`adm-stage ${act.loading && act.data?.period !== period ? 'is-stale' : ''}`}>
+          <div className="adm-kpis">
+            <Kpi hero icon="bed" label="In hospital now" value={a.inHospital} color={C.violet}
+              sub={<>Admitted in the last {a.inHospitalDays} days and not yet discharged.{a.oldOpenStays > 0 && <> {num(a.oldOpenStays)} older stays still open in HIS are not counted.</>}</>} />
+            <Kpi icon="stethoscope" label="OP visits" value={a.totals.opVisits} previous={a.previous.opVisits} vs={a.compare} series={a.series.opVisits} color={C.blue}
+              sub={sub(a.today?.opVisits, `${perDay(a.totals.opVisits)} a day`, `${num(a.totals.opNew)} new · ${peak('opVisits')}`)} />
+            <Kpi icon="alert" label="Emergency (OP)" value={a.totals.emergency} previous={a.previous.emergency} vs={a.compare} series={a.series.emergency} color={C.amber}
+              sub={sub(a.today?.emergency, `${pct(a.totals.emergency, a.totals.opVisits)} of OP visits`, `${pct(a.totals.emergency, a.totals.opVisits)} of OP visits`)} />
+            <Kpi icon="bed" label="Admissions" value={a.totals.admissions} previous={a.previous.admissions} vs={a.compare} series={a.series.admissions} color={C.violet}
+              sub={sub(a.today?.admissions, `${perDay(a.totals.admissions)} a day`, peak('admissions'))} />
+            <Kpi icon="check" label="Discharges" value={a.totals.discharges} previous={a.previous.discharges} vs={a.compare} series={a.series.discharges} color={C.teal}
+              sub={sub(a.today?.discharges, `${perDay(a.totals.discharges)} a day`, peak('discharges'))} />
+            <Kpi icon="flask" label="Lab tests" value={a.totals.labTests} previous={a.previous.labTests} vs={a.compare} series={a.series.labTests} color={C.teal}
+              sub={sub(a.today?.labTests, 'not counting cancelled', `not counting cancelled · ${peak('labTests')}`)} />
+            <Kpi icon="scan" label="Scans" value={a.totals.scans} previous={a.previous.scans} vs={a.compare} series={a.series.scans} color={C.violet}
+              sub={sub(a.today?.scans, 'not counting cancelled', `not counting cancelled · ${peak('scans')}`)} />
+            <Kpi icon="user" label="New registrations" value={a.totals.registrations} previous={a.previous.registrations} vs={a.compare} series={a.series.registrations} color={C.amber}
+              sub={sub(a.today?.registrations, `${perDay(a.totals.registrations)} a day`, peak('registrations'))} />
           </div>
-          <div className="adm-charts">
-            <Card icon="stethoscope" title="Outpatient visits"><DayBars title="OP visits per day" days={a.days} values={a.series.opVisits} tone="op" /></Card>
-            <Card icon="bed" title="Admissions and discharges">
-              <DayBars title="Admissions per day" days={a.days} values={a.series.admissions} tone="ip" />
-              <DayBars title="Discharges per day" days={a.days} values={a.series.discharges} tone="ip" />
+
+          <div className="adm-charts" key={k}>
+            <Card icon="stethoscope" title={`Outpatient visits per ${per}`} className="adm-span-2"
+              aside={<span className="mon-faint">{num(a.totals.opNew)} new · {num(a.totals.opReview)} review · {num(a.totals.emergency)} emergency</span>}>
+              <TimeChart kind="stack" buckets={a.buckets} by={a.by} height={240}
+                series={[{ key: 'review', label: 'Review', color: C.blue, values: a.series.opReview }, { key: 'new', label: 'New', color: C.amber, values: a.series.opNew }]}
+                extra={[{ key: 'er', label: 'emergency', values: a.series.emergency }]} />
             </Card>
-            <Card icon="flask" title="Lab and scans">
-              <DayBars title="Lab tests ordered per day" days={a.days} values={a.series.labTests} tone="brand" />
-              <DayBars title="Scans ordered per day" days={a.days} values={a.series.scans} tone="brand" />
+            <Card icon="bed" title={`Admissions and discharges per ${per}`}>
+              <TimeChart buckets={a.buckets} by={a.by}
+                series={[{ key: 'adm', label: 'Admissions', color: C.violet, values: a.series.admissions }, { key: 'dis', label: 'Discharges', color: C.teal, values: a.series.discharges }]} />
             </Card>
-            <Card icon="clipboard" title={`Busiest departments (OP, ${days} days)`}>
-              <Ranked rows={a.departments.map((d) => ({ label: d.department, n: d.n }))} />
+            {hours ? (
+              <Card icon="user" title="New registrations per hour">
+                <TimeChart buckets={a.buckets} by={a.by} series={[{ key: 'reg', label: 'New registrations', color: C.amber, values: a.series.registrations }]} />
+              </Card>
+            ) : (
+              <Card icon="calendar" title={n >= 14 ? 'OP visits by day of the week' : 'OP visits by day of the week (choose 14 days or more for averages)'}
+                aside={<span className="mon-faint">average a day</span>}>
+                <WeekdayChart days={a.buckets} values={a.series.opVisits} color={C.blue} label="OP visits" />
+              </Card>
+            )}
+            <Card icon="flask" title={`Lab tests ordered per ${per}`}>
+              <TimeChart buckets={a.buckets} by={a.by} series={[{ key: 'lab', label: 'Lab tests', color: C.teal, values: a.series.labTests }]} height={190} />
             </Card>
+            <Card icon="scan" title={`Scans ordered per ${per}`}>
+              <TimeChart buckets={a.buckets} by={a.by} series={[{ key: 'scan', label: 'Scans', color: C.violet, values: a.series.scans }]} height={190} />
+            </Card>
+            <Card icon="clipboard" title="Busiest OP departments" aside={<span className="mon-faint">share of all OP visits</span>}>
+              {a.departments.length ? <Ranked rows={a.departments.map((d) => ({ label: d.department, n: d.n }))} total={a.totals.opVisits} color={C.blue} />
+                : <p className="mon-faint">No OP visits in this period.</p>}
+            </Card>
+            <Card icon="bed" title="Admissions by department" aside={<span className="mon-faint">share of all admissions</span>}>
+              {a.ipDepartments.length ? <Ranked rows={a.ipDepartments.map((d) => ({ label: d.department, n: d.n }))} total={a.totals.admissions} color={C.violet} />
+                : <p className="mon-faint">No admissions in this period.</p>}
+            </Card>
+            {!hours && (
+              <Card icon="user" title="New registrations per day" className="adm-span-2">
+                <TimeChart buckets={a.buckets} by={a.by} series={[{ key: 'reg', label: 'New registrations', color: C.amber, values: a.series.registrations }]} height={190} />
+              </Card>
+            )}
           </div>
-        </>
+        </div>
       )}
 
       <h2 className="adm-h2">Portal usage</h2>
       <ErrorLine error={usage.error} />
-      {!u && usage.loading && <Spinner />}
+      {!u && usage.loading && <SkeletonTiles n={4} />}
       {u && (
-        <>
-          <div className="mon-tiles adm-tiles-4">
-            <Tile icon="logout" label={`Sign-ins (${days} days)`} value={num(u.totals.signIns)} sub={`${num(u.totals.failed)} failed attempts`} tone={u.totals.failed > u.totals.signIns ? 'wait' : 'neutral'} />
-            <Tile icon="user" label="Active patients" value={num(u.totals.active30)} sub={`last 30 days · ${num(u.totals.active7)} in 7 days`} />
-            <Tile icon="heart" label="Ever signed in" value={num(u.totals.everSignedIn)} sub="different patients" />
-            <Tile icon="file" label={`Pages viewed (${days} days)`} value={num(u.totals.pageViews)} sub={`${num(u.totals.aiAnalyses)} AI analyses`} />
+        <div className="adm-stage">
+          <div className="adm-kpis adm-kpis-4">
+            <Kpi icon="logout" label="Patient sign-ins" value={u.totals.signIns} previous={u.previous.signIns} vs={u.compare} series={u.series.signIns} color={C.blue}
+              sub={`${num(u.totals.failed)} failed attempts`} />
+            <Kpi icon="user" label="Active patients" value={u.totals.active30} color={C.amber} sub={`Signed in within 30 days · ${num(u.totals.active7)} within 7`} />
+            <Kpi icon="heart" label="Ever signed in" value={u.totals.everSignedIn} color={C.violet} sub="Different patients since the portal started" />
+            <Kpi icon="file" label="Pages viewed" value={u.totals.pageViews} previous={u.previous.pageViews} vs={u.compare} series={u.series.pageViews} color={C.teal}
+              sub={`${num(u.totals.aiAnalyses)} AI analyses`} />
           </div>
-          <div className="adm-charts">
-            <Card icon="logout" title="Sign-ins">
-              <DayBars title="Sign-ins per day" days={u.days} values={u.series.signIns} />
-              <DayBars title="Different patients per day" days={u.days} values={u.series.patients} />
+          <div className="adm-charts" key={`u${k}`}>
+            <Card icon="logout" title={`Sign-ins per ${u.by === 'hour' ? 'hour' : 'day'}`}>
+              <TimeChart buckets={u.buckets} by={u.by}
+                series={[{ key: 'in', label: 'Sign-ins', color: C.blue, values: u.series.signIns }, { key: 'pat', label: 'Different patients', color: C.amber, values: u.series.patients }]}
+                extra={[{ key: 'fail', label: 'failed attempts', values: u.series.failed }]} />
             </Card>
-            <Card icon="file" title="Most viewed pages">
-              {u.topPages.length ? <Ranked rows={u.topPages.map((p) => ({ label: PAGES[p.action] || p.action, n: p.n }))} /> : <p className="mon-faint">No page views in this period.</p>}
-              <DayBars title="Pages viewed per day" days={u.days} values={u.series.pageViews} />
+            <Card icon="file" title={`Pages viewed per ${u.by === 'hour' ? 'hour' : 'day'}`}>
+              <TimeChart buckets={u.buckets} by={u.by} series={[{ key: 'pv', label: 'Pages viewed', color: C.teal, values: u.series.pageViews }]} />
+            </Card>
+            <Card icon="file" title="Most viewed pages" className="adm-span-2">
+              {u.topPages.length ? <Ranked rows={u.topPages.map((p) => ({ label: PAGES[p.action] || p.action, n: p.n }))} total={u.totals.pageViews} color={C.teal} />
+                : <p className="mon-faint">No page views in this period.</p>}
             </Card>
           </div>
-        </>
+        </div>
       )}
     </>
+  );
+}
+
+function SkeletonTiles({ n = 8 }) {
+  return (
+    <div className="adm-kpis" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: n }, (_, i) => <div key={i} className="adm-kpi adm-skel" />)}
+    </div>
   );
 }
 
@@ -871,11 +910,13 @@ export default function Admin() {
         </div>
       </header>
       <main className="mon-main">
-        {current === 'overview' && <Overview />}
-        {current === 'patients' && <Patients />}
-        {current === 'health' && <Health />}
-        {current === 'audit' && <AuditLog />}
-        {current === 'staff' && <Staff me={me} />}
+        <div className="adm-view" key={current}>
+          {current === 'overview' && <Overview />}
+          {current === 'patients' && <Patients />}
+          {current === 'health' && <Health />}
+          {current === 'audit' && <AuditLog />}
+          {current === 'staff' && <Staff me={me} />}
+        </div>
         <footer className="mon-foot">Times in India Standard Time · patient details here are for hospital work only · everything is logged</footer>
       </main>
     </div>

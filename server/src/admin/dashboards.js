@@ -1,150 +1,217 @@
 import { AuditEvent } from '../audit.js';
 import { LastSeen } from '../lastSeen.js';
-import { STORE_MODELS } from '../store/models.js';
+import { config } from '../config.js';
+import { hisConnected } from '../control.js';
+import { ACTIVITY_KEYS, EMERGENCY_DEPT, IN_HOSPITAL_DAYS, hisSource, storeSource } from './activitySources.js';
 
-// Dashboards for the admin page: counts per day, never patient details.
+export { ACTIVITY_KEYS, EMERGENCY_DEPT, IN_HOSPITAL_DAYS };
+
+// Dashboards for the admin page: counts only, never patient details.
 //   usage     portal use, from the audit log and the last-sign-in records
-//   activity  hospital activity, from the portal's copy of HIS (at most ~10 minutes behind; HIS is not asked)
-// Answers are kept for a few minutes: the counts run over millions of records.
+//   activity  hospital activity, live from HIS while it is connected, else from the portal's copy of HIS
+//             (src/admin/activitySources.js: both count by the same rules)
+// A period is today, yesterday (per hour, compared with the same day last week) or the last 7/14/30/90 days (per
+// day, compared with the days just before). Answers are kept for a minute (today) or five (the rest).
 
+export const PERIODS = ['today', 'yesterday', '7', '14', '30', '90'];
 export const DAY_CHOICES = [7, 14, 30, 90];
 const TZ = 'Asia/Kolkata';
 const IST_MS = 330 * 60 * 1000;
-const CACHE_MS = 5 * 60 * 1000;
-const cache = new Map();
+const DAY_MS = 86400000;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-async function cached(key, fn) {
+// One answer per key for a while; callers arriving meanwhile share the same work.
+const cache = new Map();
+function cached(key, ms, fn) {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  const value = await fn();
-  cache.set(key, { at: Date.now(), value });
-  return value;
+  if (hit && Date.now() - hit.at < ms) return hit.promise;
+  const promise = fn();
+  cache.set(key, { at: Date.now(), promise });
+  promise.catch(() => cache.delete(key));
+  return promise;
 }
 export const clearDashboardCache = () => cache.clear();
 
-// 'YYYY-MM-DD' in India for a time.
+// 'YYYY-MM-DD' in India for a time; 'YYYY-MM-DDTHH:MM:SS' in India for a time.
 export const istDay = (t) => new Date(new Date(t).getTime() + IST_MS).toISOString().slice(0, 10);
+export const istStamp = (t) => new Date(new Date(t).getTime() + IST_MS).toISOString().slice(0, 19);
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const atStart = (day) => `${day}T00:00:00`;
+const utcOf = (stamp) => new Date(Date.parse(`${stamp}Z`) - IST_MS);
+const weekdayOf = (day) => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
+const dayText = (day) => `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1]}`;
 
 // The last `days` days in India, oldest first, and the UTC instant the first one starts.
 export function dayRange(days, now = Date.now()) {
   const list = [];
-  for (let i = days - 1; i >= 0; i--) list.push(istDay(now - i * 86400000));
-  return { list, first: list[0], start: new Date(Date.parse(`${list[0]}T00:00:00Z`) - IST_MS), end: istDay(now + 86400000) };
+  for (let i = days - 1; i >= 0; i--) list.push(istDay(now - i * DAY_MS));
+  return { list, first: list[0], start: utcOf(atStart(list[0])), end: addDays(list.at(-1), 1) };
 }
+// The same number of days just before the range: the "previous period" the tiles compare with.
+export const previousRange = (days, now = Date.now()) => dayRange(days, now - days * DAY_MS);
 
 export function checkDays(value) {
   const n = Number(value ?? 14);
   return DAY_CHOICES.includes(n) ? n : 14;
 }
+export function checkPeriod(value) {
+  const s = String(value ?? 'today');
+  return PERIODS.includes(s) ? s : 'today';
+}
 
-// [{ _id: day, n }] -> one number per day of the range (0 for days without any).
-const perDay = (list, rows, field = 'n') => {
-  const m = new Map(rows.map((r) => [r._id, r[field]]));
-  return list.map((d) => m.get(d) ?? 0);
-};
+// What a period covers: from..to (local stamps, `to` not included), its buckets, and what it is compared with.
+export function periodRange(period, now = Date.now()) {
+  if (period === 'today' || period === 'yesterday') {
+    const live = period === 'today';
+    const day = istDay(live ? now : now - DAY_MS);
+    const before = addDays(day, -7);
+    const to = live ? istStamp(now) : atStart(addDays(day, 1));
+    const lastHour = live ? Number(to.slice(11, 13)) : 23;
+    return {
+      period, by: 'hour', day,
+      buckets: Array.from({ length: lastHour + 1 }, (_, h) => String(h).padStart(2, '0')),
+      from: atStart(day), to,
+      prev: { from: atStart(before), to: live ? `${before}${to.slice(10)}` : atStart(addDays(before, 1)) },
+      compare: live ? `same time last ${weekdayOf(before)}` : `${weekdayOf(before)} ${dayText(before)}`,
+    };
+  }
+  const days = checkDays(period);
+  const r = dayRange(days, now);
+  const prevFirst = addDays(r.first, -days);
+  return {
+    period, by: 'day', days,
+    buckets: r.list,
+    from: atStart(r.first), to: atStart(r.end),
+    prev: { from: atStart(prevFirst), to: atStart(r.first) },
+    compare: `previous ${days} days`,
+  };
+}
 
-const dayOfAt = { $dateToString: { format: '%Y-%m-%d', date: '$at', timezone: TZ } };
+const sumMap = (m) => [...m.values()].reduce((a, b) => a + b, 0);
+const sumOver = (m, keys) => keys.reduce((s, k) => s + (m.get(k) ?? 0), 0);
 
-export function portalUsage(days) {
-  return cached(`usage:${days}`, async () => {
-    const { list, start } = dayRange(days);
-    const since = { $gte: start };
-    const [signIns, views, topPages, staff, ai, total, active7, active30] = await Promise.all([
+// ---- portal usage (the portal's own records) ----
+const bucketAt = (by) => ({ $dateToString: { format: by === 'day' ? '%Y-%m-%d' : '%H', date: '$at', timezone: TZ } });
+
+async function usageCounts(from, to, by) {
+  const at = { $gte: utcOf(from), $lt: utcOf(to) };
+  const [signIns, views] = await Promise.all([
+    AuditEvent.aggregate([
+      { $match: { action: 'login', at } },
+      { $group: { _id: { b: bucketAt(by), ok: { $eq: ['$status', 200] } }, n: { $sum: 1 }, pats: { $addToSet: '$patId' } } },
+    ]),
+    AuditEvent.aggregate([
+      { $match: { action: /^view\./, at, staff: null } },
+      { $group: { _id: bucketAt(by), n: { $sum: 1 } } },
+    ]),
+  ]);
+  const ok = signIns.filter((r) => r._id.ok);
+  return {
+    signIns: new Map(ok.map((r) => [r._id.b, r.n])),
+    patients: new Map(ok.map((r) => [r._id.b, r.pats.filter((x) => x != null).length])),
+    failed: new Map(signIns.filter((r) => !r._id.ok).map((r) => [r._id.b, r.n])),
+    pageViews: new Map(views.map((r) => [r._id, r.n])),
+  };
+}
+
+export function portalUsage(period) {
+  const p = checkPeriod(period);
+  return cached(`usage:${p}`, p === 'today' ? 60000 : 300000, async () => {
+    const r = periodRange(p);
+    const at = { $gte: utcOf(r.from), $lt: utcOf(r.to) };
+    const [cur, prev, topPages, staff, ai, total, active7, active30] = await Promise.all([
+      usageCounts(r.from, r.to, r.by),
+      usageCounts(r.prev.from, r.prev.to, 'day'),
       AuditEvent.aggregate([
-        { $match: { action: 'login', at: since } },
-        { $group: { _id: { day: dayOfAt, ok: { $eq: ['$status', 200] } }, n: { $sum: 1 }, pats: { $addToSet: '$patId' } } },
-      ]),
-      AuditEvent.aggregate([
-        { $match: { action: /^view\./, at: since, staff: null } },
-        { $group: { _id: dayOfAt, n: { $sum: 1 } } },
-      ]),
-      AuditEvent.aggregate([
-        { $match: { action: /^view\./, at: since, staff: null } },
+        { $match: { action: /^view\./, at, staff: null } },
         { $group: { _id: '$action', n: { $sum: 1 } } },
         { $sort: { n: -1 } },
         { $limit: 10 },
       ]),
-      AuditEvent.aggregate([
-        { $match: { action: /^admin\./, at: since } },
-        { $group: { _id: '$action', n: { $sum: 1 } } },
-      ]),
-      AuditEvent.countDocuments({ action: 'insights.analysis', at: since, status: 200 }),
+      AuditEvent.aggregate([{ $match: { action: /^admin\./, at } }, { $group: { _id: '$action', n: { $sum: 1 } } }]),
+      AuditEvent.countDocuments({ action: 'insights.analysis', at, status: 200 }),
       LastSeen.estimatedDocumentCount(),
-      LastSeen.countDocuments({ lastSignInAt: { $gte: new Date(Date.now() - 7 * 86400000) } }),
-      LastSeen.countDocuments({ lastSignInAt: { $gte: new Date(Date.now() - 30 * 86400000) } }),
+      LastSeen.countDocuments({ lastSignInAt: { $gte: new Date(Date.now() - 7 * DAY_MS) } }),
+      LastSeen.countDocuments({ lastSignInAt: { $gte: new Date(Date.now() - 30 * DAY_MS) } }),
     ]);
-    const ok = signIns.filter((r) => r._id.ok).map((r) => ({ _id: r._id.day, n: r.n, p: r.pats.filter((x) => x != null).length }));
-    const failed = signIns.filter((r) => !r._id.ok).map((r) => ({ _id: r._id.day, n: r.n }));
+    const series = Object.fromEntries(Object.entries(cur).map(([k, m]) => [k, r.buckets.map((b) => m.get(b) ?? 0)]));
     const sum = (a) => a.reduce((x, y) => x + y, 0);
-    const series = { signIns: perDay(list, ok), patients: perDay(list, ok, 'p'), failed: perDay(list, failed), pageViews: perDay(list, views) };
     return {
-      days: list,
+      period: p, by: r.by, buckets: r.buckets, days: r.by === 'day' ? r.buckets : undefined, compare: r.compare,
       series,
       totals: {
         signIns: sum(series.signIns), failed: sum(series.failed), pageViews: sum(series.pageViews), aiAnalyses: ai,
         everSignedIn: total, active7, active30,
       },
-      topPages: topPages.map((r) => ({ action: r._id, n: r.n })),
-      staff: Object.fromEntries(staff.map((r) => [r._id, r.n])),
+      previous: { signIns: sumMap(prev.signIns), failed: sumMap(prev.failed), pageViews: sumMap(prev.pageViews) },
+      topPages: topPages.map((x) => ({ action: x._id, n: x.n })),
+      staff: Object.fromEntries(staff.map((x) => [x._id, x.n])),
       at: new Date(),
     };
   });
 }
 
-// Per day from a store collection's `date` (HIS local time, 'YYYY-MM-DDThh:mm:ss').
-function countByDay(model, field, first, end, extra = {}) {
-  return model.aggregate([
-    { $match: { ...extra, [field]: { $gte: first, $lt: end }, removedAt: null } },
-    { $group: { _id: { $substrBytes: [`$${field}`, 0, 10] }, n: { $sum: 1 } } },
-  ]);
+// ---- hospital activity ----
+async function activityFrom(src, r, now) {
+  // One step after another, so that counting from HIS uses one HIS connection at a time.
+  let cur;
+  let previous;
+  if (r.by === 'day') {
+    const all = await src.counts(r.prev.from, r.to, 'day'); // the previous days and these, in one go
+    const prevDays = [];
+    for (let d = r.prev.from.slice(0, 10); d < r.from.slice(0, 10); d = addDays(d, 1)) prevDays.push(d);
+    cur = all;
+    previous = Object.fromEntries(ACTIVITY_KEYS.map((k) => [k, sumOver(all[k], prevDays)]));
+  } else {
+    cur = await src.counts(r.from, r.to, 'hour');
+    const before = await src.counts(r.prev.from, r.prev.to, 'day');
+    previous = Object.fromEntries(ACTIVITY_KEYS.map((k) => [k, sumMap(before[k])]));
+  }
+  const departments = await src.departments('OP', r.from, r.to, 10);
+  const ipDepartments = await src.departments('IP', r.from, r.to, 8);
+  const open = await src.openStays(atStart(istDay(now - IN_HOSPITAL_DAYS * DAY_MS)));
+
+  const series = Object.fromEntries(ACTIVITY_KEYS.map((k) => [k, r.buckets.map((b) => cur[k].get(b) ?? 0)]));
+  series.opReview = series.opVisits.map((n, i) => n - series.opNew[i]);
+  const totals = Object.fromEntries(Object.entries(series).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0)]));
+  return {
+    series,
+    totals,
+    previous,
+    // Per-day periods: the last day is today.
+    today: r.by === 'day' ? Object.fromEntries(Object.entries(series).map(([k, v]) => [k, v.at(-1)])) : undefined,
+    inHospital: open.inHospital,
+    oldOpenStays: open.oldOpenStays,
+    inHospitalDays: IN_HOSPITAL_DAYS,
+    departments,
+    ipDepartments,
+  };
 }
 
-export function hospitalActivity(days) {
-  return cached(`activity:${days}`, async () => {
-    const { list, first, end } = dayRange(days);
-    const V = STORE_MODELS.visits;
-    const [visits, discharges, registrations, lab, scans, departments, inHospital] = await Promise.all([
-      V.aggregate([
-        { $match: { date: { $gte: first, $lt: end }, removedAt: null } },
-        { $group: {
-          _id: { day: { $substrBytes: ['$date', 0, 10] }, type: '$data.type', er: { $in: ['$data.emergency', [1, true, '1']] } },
-          n: { $sum: 1 },
-        } },
-      ]),
-      countByDay(V, 'data.dischargeDate', first, end, { 'data.type': 'IP' }),
-      countByDay(STORE_MODELS.patients, 'date', first, end),
-      countByDay(STORE_MODELS.labTests, 'date', first, end),
-      countByDay(STORE_MODELS.scanOrders, 'date', first, end),
-      V.aggregate([
-        { $match: { date: { $gte: first, $lt: end }, removedAt: null, 'data.type': 'OP' } },
-        { $group: { _id: '$data.department', n: { $sum: 1 } } },
-        { $sort: { n: -1 } },
-        { $limit: 10 },
-      ]),
-      // Admitted in the last 60 days and not yet discharged (older open stays are left-over records).
-      V.countDocuments({ 'data.type': 'IP', 'data.dischargeDate': null, removedAt: null, date: { $gte: istDay(Date.now() - 60 * 86400000) } }),
-    ]);
-    const pick = (fn) => visits.filter((r) => fn(r._id)).reduce((m, r) => m.set(r._id.day, (m.get(r._id.day) ?? 0) + r.n), new Map());
-    const asRows = (m) => [...m].map(([_id, n]) => ({ _id, n }));
-    const series = {
-      opVisits: perDay(list, asRows(pick((k) => k.type === 'OP'))),
-      emergency: perDay(list, asRows(pick((k) => k.er))),
-      admissions: perDay(list, asRows(pick((k) => k.type === 'IP'))),
-      discharges: perDay(list, discharges),
-      registrations: perDay(list, registrations),
-      labTests: perDay(list, lab),
-      scans: perDay(list, scans),
-    };
-    const totals = Object.fromEntries(Object.entries(series).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0)]));
-    return {
-      days: list,
-      series,
-      totals,
-      today: Object.fromEntries(Object.entries(series).map(([k, v]) => [k, v.at(-1)])),
-      inHospital,
-      departments: departments.map((r) => ({ department: r._id || 'Not recorded', n: r.n })),
-      at: new Date(),
-    };
+async function hisUsable() {
+  if (!config.his.url) return { ok: false, note: 'HIS is not set up here' };
+  if (!(await hisConnected())) return { ok: false, note: 'HIS is switched off on the monitor page' };
+  return { ok: true };
+}
+
+export function hospitalActivity(period) {
+  const p = checkPeriod(period);
+  return cached(`activity:${p}`, p === 'today' ? 60000 : 300000, async () => {
+    const now = Date.now();
+    const r = periodRange(p, now);
+    const head = { period: p, by: r.by, buckets: r.buckets, days: r.by === 'day' ? r.buckets : undefined, day: r.day, compare: r.compare };
+    const use = await hisUsable();
+    let note = use.note ?? null;
+    if (use.ok) {
+      try {
+        return { ...head, ...(await activityFrom(hisSource, r, now)), source: 'his', at: new Date() };
+      } catch (err) {
+        console.warn(`[admin] live counts from HIS failed, showing the copy: ${err.message}`);
+        note = 'HIS did not answer';
+      }
+    }
+    return { ...head, ...(await activityFrom(storeSource, r, now)), source: 'copy', sourceNote: note, at: new Date() };
   });
 }
 

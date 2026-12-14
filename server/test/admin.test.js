@@ -5,7 +5,7 @@ import { config } from '../src/config.js';
 import { mobileKey, nameWords, patientFind, patientExtras, nameQuery, mobileQuery } from '../src/admin/searchFields.js';
 import { hashPassword, verifyPassword, newPassword, passwordProblem } from '../src/admin/users.js';
 import { ageOf } from '../src/admin/search.js';
-import { dayRange, istDay, checkDays } from '../src/admin/dashboards.js';
+import { dayRange, istDay, checkDays, previousRange, EMERGENCY_DEPT } from '../src/admin/dashboards.js';
 import { requireAuth, COOKIE_NAME } from '../src/auth/session.js';
 import { finishDocs } from '../src/store/docs.js';
 
@@ -73,6 +73,16 @@ test('admin dashboards: days in India time', () => {
   assert.equal(r.start.toISOString(), '2026-12-02T18:30:00.000Z');
   assert.equal(checkDays('30'), 30);
   assert.equal(checkDays('1000'), 14);
+  // The previous period: the same number of days, ending the day before the range starts.
+  const p = previousRange(7, now);
+  assert.deepEqual([p.list.length, p.list[0], p.list.at(-1), p.end], [7, '2026-11-26', '2026-12-02', '2026-12-03']);
+});
+
+test('admin dashboards: emergency is the Emergency department', () => {
+  const re = new RegExp(EMERGENCY_DEPT, 'i');
+  assert.ok(re.test('EMERGENCY MEDICINE'));
+  assert.ok(re.test('Casualty'));
+  assert.ok(!re.test('GENERAL MEDICINE'));
 });
 
 function runAuth(claims, method = 'GET', { iatAgo = 0 } = {}) {
